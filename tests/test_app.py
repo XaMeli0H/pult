@@ -43,7 +43,7 @@ def test_проекты_собираются_в_группы(monkeypatch):
             Container("santo-domingo-db-1", "santo-domingo", "/c/f/sd", "running", "healthy", "2 weeks", ["5433"]),
         ],
     )
-    client = TestClient(create_app(Settings(titles={"telematic": "Телематика"})))
+    client = TestClient(create_app(Settings(titles={"telematic": "Телематика"})), base_url="http://127.0.0.1")
 
     body = client.get("/api/projects").json()
 
@@ -57,7 +57,7 @@ def test_проекты_собираются_в_группы(monkeypatch):
 
 def test_докер_не_запущен_говорим_словами(monkeypatch):
     monkeypatch.setattr("pult.app.containers.read", lambda: [])
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
 
     body = client.get("/api/projects").json()
 
@@ -66,7 +66,7 @@ def test_докер_не_запущен_говорим_словами(monkeypatc
 
 
 def test_страница_отдаётся():
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
     answer = client.get("/")
     assert answer.status_code == 200
     assert "Пульт" in answer.text
@@ -85,7 +85,7 @@ def test_проблема_настройки_видна_в_note(monkeypatch):
         ],
     )
     problem = "Настройка pult.toml не прочитана: TOMLDecodeError. Работаю на умолчаниях."
-    client = TestClient(create_app(Settings(problem=problem)))
+    client = TestClient(create_app(Settings(problem=problem)), base_url="http://127.0.0.1")
 
     body = client.get("/api/projects").json()
 
@@ -98,7 +98,7 @@ def test_обе_причины_видны_сразу(monkeypatch):
     """
     monkeypatch.setattr("pult.app.containers.read", lambda: [])
     problem = "Настройка pult.toml не прочитана: TOMLDecodeError. Работаю на умолчаниях."
-    client = TestClient(create_app(Settings(problem=problem)))
+    client = TestClient(create_app(Settings(problem=problem)), base_url="http://127.0.0.1")
 
     body = client.get("/api/projects").json()
 
@@ -117,7 +117,7 @@ def test_workdir_отдаётся_как_есть_без_экранирован�
             Container("x-1", "x", "/tmp/<script>alert(1)</script>", "running", "", "1m", []),
         ],
     )
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
 
     body = client.get("/api/projects").json()
 
@@ -126,7 +126,7 @@ def test_workdir_отдаётся_как_есть_без_экранирован�
 
 def test_компании_без_настройки_telematic():
     """[telematic] нет в pult.toml вовсе — обычное состояние, не ошибка."""
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -140,7 +140,7 @@ def test_компании_telematic_недоступен(monkeypatch):
     """
     monkeypatch.setattr("pult.app.Client", _fake_client(rooms=None, passport=None))
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -157,7 +157,7 @@ def test_компании_читаются_с_паспортом(monkeypatch):
         ),
     )
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -175,7 +175,7 @@ def test_ноль_компаний_не_ошибка(monkeypatch):
         _fake_client(rooms=[], passport={"version": "5.1", "devices": 0, "online": 0}),
     )
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -193,7 +193,7 @@ def test_причина_отказа_telematic_видна_на_экране_ко
         "Токен [telematic] в pult.toml должен быть ascii-строкой — "
         "нужен hex-код из API_HOST_TOKEN в .env Telematic."
     )
-    client = TestClient(create_app(Settings(telematic=None, problem=problem)))
+    client = TestClient(create_app(Settings(telematic=None, problem=problem)), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -210,7 +210,7 @@ def test_паспорт_недоступен_но_комнаты_видны(monk
         _fake_client(rooms=[{"id": 2, "company": "Ромашка"}], passport=None),
     )
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     body = client.get("/api/rooms").json()
 
@@ -223,7 +223,7 @@ def test_токен_не_попадает_в_ответ_компаний(monkeyp
     """Токен не должен светиться ни в одном поле ответа, даже в ошибке."""
     monkeypatch.setattr("pult.app.Client", _fake_client(rooms=None, passport=None))
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="сверхсекретный"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.get("/api/rooms")
 
@@ -243,7 +243,7 @@ def test_создание_комнаты_передаётся_как_есть(mo
 
     monkeypatch.setattr("pult.app.Client", FakeClient)
     settings = Settings(telematic=TelematicLink(url="http://x", token="t"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post("/api/rooms", json={"company": "Ромашка", "contact": "r@t", "password": "длинныйпароль"})
 
@@ -285,7 +285,7 @@ def test_маршрут_создания_комнаты_доносит_тело_
     # а HTTP-заголовки — latin-1: кириллица уронила бы конструктор Client
     # ещё до маршрутизации и никак не проверила бы то, что проверяет тест.
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post(
         "/api/rooms",
@@ -313,7 +313,7 @@ def test_маршрут_создания_комнаты_доносит_отка�
 
     _подставить_транспорт(monkeypatch, refuse)
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post(
         "/api/rooms",
@@ -336,7 +336,7 @@ def test_маршрут_переключения_комнаты_бьёт_в_ну
     _подставить_транспорт(monkeypatch, handler)
     # См. комментарий в предыдущем тесте: настоящему Client нужен ascii-токен.
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post("/api/rooms/5/disable")
 
@@ -349,7 +349,7 @@ def test_маршрут_переключения_неизвестного_дей
     """action не из {enable, disable} — это опечатка в URL, а не команда
     Telematic; маршрут должен отказать сам, не дожидаясь сети."""
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post("/api/rooms/5/delete")
 
@@ -359,7 +359,7 @@ def test_маршрут_переключения_неизвестного_дей
 def test_создание_комнаты_без_настройки_telematic():
     """[telematic] не настроен — маршрут должен отказать словами, а не
     502/500 без объяснения; ровно то же правило, что и у GET /api/rooms."""
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
 
     answer = client.post("/api/rooms", json={"company": "Ромашка"})
 
@@ -376,7 +376,7 @@ def test_создание_комнаты_telematic_настроен_но_нед�
 
     _подставить_транспорт(monkeypatch, refuse)
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.post("/api/rooms", json={"company": "Ромашка"})
 
@@ -400,7 +400,7 @@ def test_правка_комнаты_передаётся_как_есть(monkey
 
     monkeypatch.setattr("pult.app.Client", FakeClient)
     settings = Settings(telematic=TelematicLink(url="http://x", token="t"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.put("/api/rooms/5", json={"deviceLimit": 4, "userLimit": 2})
 
@@ -423,7 +423,7 @@ def test_маршрут_правки_комнаты_доносит_тело_до
 
     _подставить_транспорт(monkeypatch, handler)
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.put("/api/rooms/5", json={"deviceLimit": 4, "userLimit": 2, "expiresAt": "2026-11-01T00:00:00Z"})
 
@@ -442,7 +442,7 @@ def test_маршрут_правки_комнаты_доносит_отказ_с
 
     _подставить_транспорт(monkeypatch, refuse)
     settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
     answer = client.put("/api/rooms/5", json={"deviceLimit": 1, "userLimit": 0})
 
@@ -453,9 +453,33 @@ def test_маршрут_правки_комнаты_доносит_отказ_с
 def test_правка_комнаты_без_настройки_telematic():
     """Тот же 503 словами, что и у создания и переключения — согласованность
     поведения всех трёх «пишущих» маршрутов."""
-    client = TestClient(create_app(Settings()))
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
 
     answer = client.put("/api/rooms/5", json={"deviceLimit": 2, "userLimit": 1})
 
     assert answer.status_code == 503
     assert "не настроен" in answer.json()["detail"]
+
+
+def test_чужой_host_отклоняется():
+    """DNS rebinding: страница, открытая в браузере, может перепривязать
+    свой хостнейм на 127.0.0.1 и стать «тем же источником», что и пульт —
+    у которого нет ни токена, ни пароля, только петля. Host-заголовок при
+    этом остаётся чужим доменом — единственный сигнал для отказа.
+    """
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    answer = client.get("/api/projects", headers={"Host": "pult.attacker.test"})
+
+    assert answer.status_code == 400
+
+
+def test_свой_host_проходит():
+    """127.0.0.1, localhost и [::1] — единственные легитимные Host —
+    не должны спотыкаться о собственную защиту."""
+    for host in ("127.0.0.1", "127.0.0.1:7777", "localhost", "[::1]", "[::1]:7777"):
+        client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+        answer = client.get("/api/projects", headers={"Host": host})
+
+        assert answer.status_code == 200, f"host={host!r}"

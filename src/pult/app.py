@@ -6,8 +6,8 @@ import asyncio
 from pathlib import Path
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import containers, outside
@@ -16,9 +16,31 @@ from .telematic import Client
 
 WEB = Path(__file__).parent / "web"
 
+# У пульта нет ни токена, ни пароля — вся защита в том, что дверь видна
+# только с петли (см. cli.py). DNS rebinding обходит это: страница,
+# открытая в браузере на чужом имени, может заставить резолвер отдать
+# 127.0.0.1 для ЭТОГО ЖЕ имени, и тогда браузер сочтёт её тем же
+# источником, что и пульт. TCP-соединение при этом всё равно идёт на
+# 127.0.0.1 — подделать некому только Host-заголовок, он останется чужим
+# доменом, и это единственный оставшийся сигнал для отказа.
+_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+def _host_allowed(header: str | None) -> bool:
+    host = header or ""
+    # IPv6-адрес в скобках: порт после "]:" — резать по первому ":" нельзя.
+    host = host.split("]")[0] + "]" if host.startswith("[") else host.split(":")[0]
+    return host in _ALLOWED_HOSTS
+
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Пульт", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def _guard_host(request: Request, call_next):
+        if not _host_allowed(request.headers.get("host")):
+            return PlainTextResponse("Неверный Host.", status_code=400)
+        return await call_next(request)
 
     @app.get("/api/projects")
     async def projects() -> dict:
