@@ -1,0 +1,24 @@
+# Настройка пульта. Скопировать в pult.toml — он в .gitignore, в нём токены.
+port = 7777
+
+# Человеческие названия проектов. Ключ — метка com.docker.compose.project.
+[titles]
+telematic = "Телематика"
+kepwise = "KEPwise (стенд)"
+lifeforge = "Lifeforge"
+"santo-domingo" = "finance — рабочая копия"
+
+# Живёт в launchd, а не в Docker.
+[[services]]
+name = "finance-bot"
+label = "com.ruslan.finance-bot"
+
+# Проверяем, что адрес отвечает.
+[[sites]]
+name = "KEPwise (прод)"
+url = "https://kepwise.example"
+
+# Служебное API Telematic. Токен = API_HOST_TOKEN из его .env
+[telematic]
+url = "http://127.0.0.1:8090"
+token = ""
