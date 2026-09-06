@@ -485,17 +485,22 @@ def _switchroom_source() -> str:
     return match.group(0)
 
 
-def _run_switchroom(fetch_impl_js: str, has_say_element: bool) -> dict:
+def _run_switchroom(fetch_impl_js: str, has_say_element: bool, prefill_say: dict | None = None) -> dict:
     # Свой минимальный document — не jsdom, а буквально один метод, который
     # использует сама switchRoom(). switchFailed/refresh — те же
     # module-level имена, что в app.js, определены здесь заново: реальный
     # Map и настоящий (пустой) refresh(), чтобы увидеть отдельно от
     # перерисовки, что пишет именно switchRoom(). send() включена как
     # есть — switchRoom() зовёт её напрямую, это не то, что здесь
-    # проверяется, но без неё скрипт просто не соберётся.
+    # проверяется, но без неё скрипт просто не соберётся. prefill_say —
+    # исходное состояние узла: по умолчанию уже чистое, что годится для
+    # проверки отказа, но не годится для проверки успеха — успех, который
+    # ничего не трогает в уже чистом узле, неотличим от успеха, который
+    # обязан был очистить чужую старую ошибку, но не сделал этого.
+    say_json = json.dumps(prefill_say if prefill_say is not None else {"className": "", "textContent": ""})
     script = f"""
     global.fetch = {fetch_impl_js}
-    const say = {{ className: '', textContent: '' }}
+    const say = {say_json}
     global.document = {{ getElementById: (id) => (id === 'e-say-1' && {str(has_say_element).lower()}) ? say : null }}
     const switchFailed = new Map()
     function refresh() {{}}
@@ -527,10 +532,18 @@ def test_switchRoom_отказ_пишет_в_DOM_напрямую_а_не_тол
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
-def test_switchRoom_успех_не_трогает_DOM_и_чистит_карту():
+def test_switchRoom_успех_чистит_старую_ошибку_в_DOM():
+    """Прежний вариант этого теста стартовал с уже чистого узла — успех,
+    который ничего не пишет, неотличим там от успеха, который обязан был
+    стереть чужую старую ошибку и не стёр. Реальный сценарий: карточка
+    показывает красное «Не получилось.» от прошлой неудачной попытки,
+    хозяин жмёт ещё раз, на этот раз успешно, — узел обязан очиститься
+    сам, а не ждать перерисовки, которая может не случиться (см. Важное
+    из прошлого раунда — пауза на другой карточке держит drawRooms())."""
     result = _run_switchroom(
         "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })",
         has_say_element=True,
+        prefill_say={"className": "bad", "textContent": "Не получилось."},
     )
     assert result["say"] == {"className": "", "textContent": ""}
     assert result["failedHas"] is False
@@ -555,15 +568,19 @@ def _submitedit_source() -> str:
     return match.group(0)
 
 
-def _run_submitedit(fetch_impl_js: str, prefill_switch_failed: bool) -> dict:
+def _run_submitedit(fetch_impl_js: str, prefill_switch_failed: bool, prefill_say: dict | None = None) -> dict:
     # Свой минимальный document, как у switchRoom() выше: не jsdom, а
     # ровно те методы/поля, которые реально читает submitEdit() —
     # getElementById для #e-say-1, querySelector по data-field для каждого
-    # поля правки, querySelectorAll для обновления data-baseline.
+    # поля правки, querySelectorAll для обновления data-baseline. prefill_say
+    # — по умолчанию уже чистый узел; для проверки «успех обязан стереть
+    # чужую старую ошибку» нужен узел, стартующий грязным (className='bad'),
+    # иначе то, что say.className в конце пуст, ничего не доказывает.
     prefill = "switchFailed.set('1', 'Не получилось.')" if prefill_switch_failed else ""
+    say_json = json.dumps(prefill_say if prefill_say is not None else {"className": "", "textContent": ""})
     script = f"""
     global.fetch = {fetch_impl_js}
-    const say = {{ className: '', textContent: '' }}
+    const say = {say_json}
     const fields = {{
       forever: {{ checked: false, type: 'checkbox', dataset: {{}} }},
       expiresAt: {{ value: '', disabled: false, type: 'date', dataset: {{}} }},
@@ -592,13 +609,19 @@ def test_submitEdit_успех_чистит_старый_отказ_перекл
     """«Сохранить» чистило #e-say-N, но не switchFailed — 15 секунд
     спустя следующий refresh() снова рисовал старое «Не получилось.» от
     давно прошедшего неудачного переключения, как будто только что
-    провалилась только что успешная правка лимита."""
+    провалилась только что успешная правка лимита. Узел предзаполнен
+    className='bad' (как он и остался бы от той самой прошлой ошибки) —
+    иначе то, что className в конце пуст, ничего не доказывает: узел мог
+    быть чистым с самого начала. Раньше строка `say.className = 'bad'`
+    переживала успех незаметно — .bad сегодня только про цвет текста, но
+    это ровно то, что однажды станет видно, если у .bad появится рамка."""
     result = _run_submitedit(
         "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })",
         prefill_switch_failed=True,
+        prefill_say={"className": "bad", "textContent": "Не получилось."},
     )
     assert result["failedHas"] is False
-    assert result["say"]["textContent"] == ""
+    assert result["say"] == {"className": "", "textContent": ""}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
