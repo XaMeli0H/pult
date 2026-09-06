@@ -2,11 +2,13 @@
 port = 7777
 
 # Человеческие названия проектов. Ключ — метка com.docker.compose.project.
+# santo-domingo сюда нарочно не входит: это забытая рабочая копия finance
+# из scratch-worktree, и весь смысл экрана — заметить её как чужую, а не
+# спрятать под именем.
 [titles]
 telematic = "Телематика"
 kepwise = "KEPwise (стенд)"
 lifeforge = "Lifeforge"
-"santo-domingo" = "finance — рабочая копия"
 
 # Живёт в launchd, а не в Docker.
 [[services]]
