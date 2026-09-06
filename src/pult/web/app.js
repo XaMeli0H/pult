@@ -74,15 +74,41 @@ const roomFormBusy = () =>
 // с которым поле отрисовали (data-baseline, см. editFieldsBusy).
 const fieldsDirty = (pairs) => pairs.some(([current, baseline]) => current !== baseline)
 
-// Каждое поле правки несёт свой исходный слепок в data-baseline — общий
-// guard проверяет все карточки разом, не по одной.
-const editFieldsBusy = () =>
-  fieldsDirty(
-    [...document.querySelectorAll('[data-baseline]')].map((el) => [
-      el.type === 'checkbox' ? String(el.checked) : el.value,
-      el.dataset.baseline,
-    ]),
-  )
+// Каждое поле правки несёт свой исходный слепок в data-baseline —
+// группируем по data-room, чтобы не просто узнать «занято ли», а назвать
+// конкретную карточку в паузе (см. pauseMessage): молчаливая пауза сама
+// по себе была багом, найденным ревью, — хозяин обязан видеть, что и
+// почему не обновляется.
+function dirtyRoomIds() {
+  const byRoom = {}
+  document.querySelectorAll('[data-baseline]').forEach((el) => {
+    const current = el.type === 'checkbox' ? String(el.checked) : el.value
+    ;(byRoom[el.dataset.room] ||= []).push([current, el.dataset.baseline])
+  })
+  return Object.keys(byRoom).filter((id) => fieldsDirty(byRoom[id]))
+}
+
+const editFieldsBusy = () => dirtyRoomIds().length > 0
+
+// Единственное место, что написать на экране, пока пауза держит
+// drawRooms(): чистая функция от двух примитивов — ради того же самого
+// теста в Node, что и formTouched/fieldsDirty. Пусто — значит писать
+// нечего, и строка на экране обязана спрятаться сама.
+function pauseMessage(formBusy, dirtyCompany) {
+  if (formBusy) return 'Обновление на паузе: не закончена форма «Завести компанию».'
+  if (dirtyCompany) return `Обновление на паузе: не закончена правка «${dirtyCompany}».`
+  return ''
+}
+
+// -1 у Traccar значит «без предела» — то же самое, что уже прячет limit()
+// в строке над этим полем. Сырой -1 в числовом инпуте ничего не сказал бы
+// хозяину, поэтому в редактируемом поле это пустая строка с подсказкой.
+const limitField = (value) => (value === -1 ? '' : String(Number(value)))
+// Обратное превращение при сохранении: пустое поле — снова -1, а не 0.
+// Без этого несохранённое (нетронутое) пустое поле тихо превратило бы
+// «без предела» в «ноль машин/сотрудников» при следующем же сохранении
+// другого поля той же карточки.
+const limitPayload = (raw) => (raw === '' ? -1 : Number(raw))
 
 // Как left()/when(): дата из ответа API не гарантированно валидна, а
 // toISOString() на невалидной дате не даёт NaN, как арифметика выше, а
@@ -158,8 +184,8 @@ async function submitEdit(id) {
   const forever = field('forever').checked
   const date = field('expiresAt').value
   const payload = {
-    deviceLimit: Number(field('deviceLimit').value),
-    userLimit: Number(field('userLimit').value),
+    deviceLimit: limitPayload(field('deviceLimit').value),
+    userLimit: limitPayload(field('userLimit').value),
   }
   // clearExpiry — отдельный флаг у Telematic, потому что JSON null нельзя
   // отличить от «поле не пришло»: без него никак не сказать «сними срок»,
@@ -190,16 +216,32 @@ async function submitEdit(id) {
   }
 }
 
+// Имена карточек с последней успешной отрисовки — только чтобы назвать
+// компанию в сообщении о паузе (см. pauseMessage), не источник истины.
+let roomNames = {}
+
 async function drawRooms() {
-  if (roomFormBusy() || editFieldsBusy()) return
+  const note = document.getElementById('pause-note')
+  const dirtyId = dirtyRoomIds()[0]
+  const message = pauseMessage(roomFormBusy(), dirtyId ? (roomNames[dirtyId] || `#${dirtyId}`) : '')
+  if (message) {
+    // Пауза не трогает карточки вовсе — та самая защита от таймера, что и
+    // раньше. Меняем только эту строку, и только на неё: перерисовать
+    // что-либо ещё — значит стереть то самое недописанное, ради которого
+    // пауза и существует.
+    if (note) { note.hidden = false; note.textContent = message }
+    return
+  }
+  if (note) note.hidden = true
   const data = await (await fetch('/api/rooms')).json()
   const box = document.getElementById('rooms')
   if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
+  roomNames = Object.fromEntries(data.rooms.map((r) => [String(Number(r.id)), r.company]))
   const p = data.passport
   const head = p ? `<p class="note" style="color:var(--dim)">
       Telematic ${esc(p.version)} · машин ${Number(p.devices)}, на связи ${Number(p.online)} ·
       последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
-  box.innerHTML = head + `<div class="grid">${data.rooms.map((r) => {
+  box.innerHTML = `<p id="pause-note" class="note" hidden></p>` + head + `<div class="grid">${data.rooms.map((r) => {
     const срок = left(r.expiresAt)
     const forever = !r.expiresAt
     const dateValue = dateOnly(r.expiresAt)
@@ -220,10 +262,10 @@ async function drawRooms() {
       ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
       <div class="edit">
         <div class="pair">
-          <input data-room="${Number(r.id)}" data-field="deviceLimit" type="number"
-            value="${Number(r.deviceLimit)}" data-baseline="${Number(r.deviceLimit)}" title="Предел машин">
-          <input data-room="${Number(r.id)}" data-field="userLimit" type="number"
-            value="${Number(r.userLimit)}" data-baseline="${Number(r.userLimit)}" title="Предел сотрудников">
+          <input data-room="${Number(r.id)}" data-field="deviceLimit" type="number" placeholder="без предела"
+            value="${limitField(r.deviceLimit)}" data-baseline="${limitField(r.deviceLimit)}" title="Предел машин">
+          <input data-room="${Number(r.id)}" data-field="userLimit" type="number" placeholder="без предела"
+            value="${limitField(r.userLimit)}" data-baseline="${limitField(r.userLimit)}" title="Предел сотрудников">
         </div>
         <input data-room="${Number(r.id)}" data-field="expiresAt" type="date" title="Оплачено до"
           value="${dateValue}" data-baseline="${dateValue}" ${forever ? 'disabled' : ''}>

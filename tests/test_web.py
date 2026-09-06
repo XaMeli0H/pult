@@ -146,3 +146,115 @@ def test_fieldsDirty_замечает_изменённое_поле():
     периодический refresh() не должен её стирать."""
     assert _run_fields_dirty([["3", "2"], ["1", "1"], ["2026-10-06", "2026-10-06"]]) is True
     assert _run_fields_dirty([["2", "2"], ["1", "1"], ["", "2026-10-06"]]) is True
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_fieldsDirty_возврат_к_исходному_снова_чист():
+    """Ровно то, о чём спросил ревьюер отдельно: колесо мыши над числовым
+    полем меняет значение даже без фокуса, а ручной отказ от правки — это
+    просто возврат текущего значения к тому, с которым поле отрисовали.
+    fieldsDirty — чистая функция без памяти о прошлом, поэтому «было
+    занято, потом вернули» неотличимо от «никогда не трогали»: пара
+    совпадает — значит чисто, и пауза обязана снять сама себя.
+    """
+    assert _run_fields_dirty([["2", "2"]]) is False
+
+
+def _pause_message_source() -> str:
+    """Достаёт pauseMessage() — единственное место, которое решает, что
+    написать на экране, пока drawRooms() держит паузу. Тихая пауза сама по
+    себе была багом (ревью): хозяин обязан увидеть, что и почему не
+    обновляется, а не догадываться. Чистая функция от двух примитивов —
+    ради того же самого запуска в Node без браузера.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"function pauseMessage.*?\n\}", text, re.DOTALL)
+    assert match, "pauseMessage() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_pause_message(form_busy: bool, dirty_company: str) -> str:
+    result = subprocess.run(
+        ["node", "-e",
+         f"{_pause_message_source()}\nprocess.stdout.write(pauseMessage({json.dumps(form_busy)}, {json.dumps(dirty_company)}))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_пусто_когда_ничего_не_держит_паузу():
+    """Ничего не занято — сообщения быть не должно: оно обязано исчезать
+    само в тот момент, когда стирать уже нечего."""
+    assert _run_pause_message(False, "") == ""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_называет_форму_создания():
+    assert "Завести компанию" in _run_pause_message(True, "")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_называет_карточку_по_имени():
+    """Не просто «пауза», а «пауза из-за конкретной компании» — иначе
+    хозяин не поймёт, что именно доделать или бросить, чтобы отпустить
+    обновление остальных карточек."""
+    assert "Ромашка" in _run_pause_message(False, "Ромашка")
+
+
+def _limit_field_source() -> str:
+    """limitField() переводит -1 Traccar («без предела») в пустую строку —
+    то же самое, что уже прячет limit() в строке над формой правки, только
+    для самого поля ввода, где сырой -1 ничего не сказал бы хозяину.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const limitField = .*", text)
+    assert match, "limitField() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_limit_field(value) -> str:
+    result = subprocess.run(
+        ["node", "-e", f"{_limit_field_source()}\nprocess.stdout.write(limitField({json.dumps(value)}))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_limitField_без_предела_показывается_пустым():
+    assert _run_limit_field(-1) == ""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_limitField_обычный_предел_показывается_числом():
+    assert _run_limit_field(5) == "5"
+
+
+def _limit_payload_source() -> str:
+    """limitPayload() — обратное превращение: пустое поле обратно в -1,
+    а не в 0 — иначе несохранённая пустая клетка тихо превратила бы «без
+    предела» в «ноль машин/сотрудников» при следующем сохранении.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const limitPayload = .*", text)
+    assert match, "limitPayload() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_limit_payload(raw: str) -> int:
+    result = subprocess.run(
+        ["node", "-e", f"{_limit_payload_source()}\nprocess.stdout.write(String(limitPayload({json.dumps(raw)})))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return int(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_limitPayload_пустое_поле_значит_без_предела():
+    assert _run_limit_payload("") == -1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_limitPayload_число_передаётся_как_есть():
+    assert _run_limit_payload("5") == 5

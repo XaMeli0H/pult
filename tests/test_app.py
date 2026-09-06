@@ -298,6 +298,32 @@ def test_маршрут_создания_комнаты_доносит_тело_
     assert получено["deviceLimit"] == 5
 
 
+def test_маршрут_создания_комнаты_доносит_отказ_словами(monkeypatch):
+    """У PUT такой тест уже был, у POST — нет: только 201 и обрыв сети, а
+    409 (например, «нет сохранённых команд блокировки») проверялся лишь
+    уровнем ниже, на самом Client. Обе ручки гоняют одну и ту же строку
+    возврата, но гарантия просилась на каждый маршрут отдельно — половина
+    проверки не считается.
+    """
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409,
+            json={"detail": "На сервере нет сохранённых команд блокировки — комнате нечего выдать."},
+        )
+
+    _подставить_транспорт(monkeypatch, refuse)
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post(
+        "/api/rooms",
+        json={"company": "Ромашка", "contact": "r@t", "password": "длинныйпароль"},
+    )
+
+    assert answer.status_code == 409
+    assert "команд" in answer.json()["detail"]
+
+
 def test_маршрут_переключения_комнаты_бьёт_в_нужный_адрес(monkeypatch):
     """POST /api/rooms/{id}/enable|disable у брифа не имел ни одного теста
     через HTTP вовсе — только это и покрывает такой пробел."""
