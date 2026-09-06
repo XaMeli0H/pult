@@ -61,12 +61,31 @@ def load(path: str | Path = "pult.toml") -> Settings:
     try:
         raw = tomllib.loads(file.read_text(encoding="utf-8"))
         link = raw.get("telematic")
+
+        telematic = None
+        problem = ""
+        if link:
+            token = link["token"]
+            if token.isascii():
+                telematic = TelematicLink(url=link["url"], token=token)
+            else:
+                # HTTP-заголовок — latin-1 по спецификации, а настоящий токен
+                # Telematic — hex-строка (openssl rand -hex 32 в её .env), то
+                # есть всегда ascii. Не-ascii здесь — вставлен не тот текст;
+                # без этой проверки пульт бы просто тихо не авторизовался на
+                # каждом запросе, а не сказал бы почему.
+                problem = (
+                    f"Токен [telematic] в {file} содержит не-ascii символы — "
+                    "нужен hex-код из API_HOST_TOKEN в .env Telematic."
+                )
+
         return Settings(
             port=int(raw.get("port", DEFAULT_PORT)),
             titles=dict(raw.get("titles", {})),
             services=[Service(**item) for item in raw.get("services", [])],
             sites=[Site(**item) for item in raw.get("sites", [])],
-            telematic=TelematicLink(url=link["url"], token=link["token"]) if link else None,
+            telematic=telematic,
+            problem=problem,
         )
     except (OSError, TOMLDecodeError, KeyError, TypeError, ValueError) as e:
         # OSError — не прочитан файл; TOMLDecodeError — неверный TOML;

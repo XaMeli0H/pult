@@ -18,10 +18,7 @@ class Client:
     def __init__(self, link: TelematicLink, *, transport: httpx.BaseTransport | None = None):
         self.client = httpx.AsyncClient(
             base_url=link.url,
-            # httpx кодирует строковые значения заголовков как ascii по
-            # умолчанию, а токен — произвольная строка (не обязательно
-            # латиница), поэтому кодируем сами в utf-8.
-            headers={"Authorization": f"Bearer {link.token}".encode()},
+            headers={"Authorization": f"Bearer {link.token}"},
             timeout=10.0,
             transport=transport,
         )

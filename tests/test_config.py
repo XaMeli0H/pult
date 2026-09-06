@@ -21,7 +21,7 @@ url = "https://kepwise.example"
 
 [telematic]
 url = "http://127.0.0.1:8090"
-token = "секрет"
+token = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
 """,
         encoding="utf-8",
     )
@@ -32,7 +32,7 @@ token = "секрет"
     assert settings.titles["telematic"] == "Телематика"
     assert settings.services[0].label == "com.ruslan.finance-bot"
     assert settings.sites[0].url == "https://kepwise.example"
-    assert settings.telematic.token == "секрет"
+    assert settings.telematic.token == "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
 
 
 def test_без_файла_пульт_всё_равно_работает(tmp_path):
@@ -106,6 +106,37 @@ def test_неверное_значение_port_возвращает_умолч�
     assert settings.port == 7777
     assert settings.problem != ""
     assert "ValueError" in settings.problem
+    assert str(path) in settings.problem
+
+
+def test_нелатинский_токен_telematic_не_принимается(tmp_path):
+    """Токен — это значение HTTP-заголовка, а они latin-1 по спецификации.
+
+    Настоящий токен Telematic — hex-строка из её .env, то есть ascii;
+    кириллица или другой не-ascii текст в pult.toml — почти наверняка вставлен
+    не тот кусок, и с ним пульт будет молча не авторизовываться на каждом
+    запросе. Вместо этого telematic остаётся не настроенным, а остальная
+    настройка (например titles) не должна пострадать — обрубать всё из-за
+    одного плохого поля незачем.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text(
+        """
+[titles]
+telematic = "Телематика"
+
+[telematic]
+url = "http://127.0.0.1:8090"
+token = "секрет"
+""",
+        encoding="utf-8",
+    )
+
+    settings = config.load(path)
+
+    assert settings.telematic is None
+    assert settings.titles["telematic"] == "Телематика"
+    assert settings.problem != ""
     assert str(path) in settings.problem
 
 
