@@ -12,9 +12,12 @@ lifeforge = "Lifeforge"
 finance = "Finance"
 
 # Живёт в launchd, а не в Docker.
+# Живёт в launchd, а не в Docker. Метку берут из самого plist проекта
+# (ключ Label), а не придумывают: неверная метка даёт вечное «молчит»,
+# и это ложное спокойствие — проверка вроде есть, а не проверяет ничего.
 [[services]]
 name = "finance-bot"
-label = "com.ruslan.finance-bot"
+label = "com.finance-bot.app"
 
 # Проверяем, что адрес отвечает.
 [[sites]]
