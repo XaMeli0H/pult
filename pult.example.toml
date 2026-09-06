@@ -9,6 +9,7 @@ port = 7777
 telematic = "Телематика"
 kepwise = "KEPwise (стенд)"
 lifeforge = "Lifeforge"
+finance = "Finance"
 
 # Живёт в launchd, а не в Docker.
 [[services]]

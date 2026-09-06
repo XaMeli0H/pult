@@ -258,3 +258,84 @@ def test_limitPayload_пустое_поле_значит_без_предела()
 @pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
 def test_limitPayload_число_передаётся_как_есть():
     assert _run_limit_payload("5") == 5
+
+
+def _left_source() -> str:
+    """left() — единственное место, решающее, показать ли красным «истёк»
+    или жёлтым «N дн.». Именно оно и определяет, идти ли гнаться за
+    оплатой — поэтому и должно быть проверено, а не только прочитано.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const day = .*?\nconst left = .*?\n\}", text, re.DOTALL)
+    assert match, "left() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_left_minutes_ago(minutes: int) -> dict:
+    """Считает 'сейчас' и 'iso' внутри одного и того же процесса node —
+    никакой рассинхронизации со временем Python не будет: -0 из
+    Math.round() воспроизводится не гипотезой, а тем же самым вызовом,
+    который выполнит браузер."""
+    script = (
+        f"{_left_source()}\n"
+        f"const iso = new Date(Date.now() - {minutes} * 60000).toISOString()\n"
+        "process.stdout.write(JSON.stringify(left(iso)))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=5,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_left_срок_истёкший_недавно_читается_как_истёк_а_не_ноль_дней():
+    """Math.round() на разнице меньше суток в прошлом (например, истёк 30
+    минут назад) даёт отрицательное дробное близкое к нулю — округляется в
+    -0, а `-0 < 0` в JS ложно. Раньше это читалось как «0 дн.» жёлтым, хотя
+    сотрудники компании уже не могут войти: то самое поле, по которому
+    решают, гнаться ли за оплатой, лгало бы, что срок ещё не подошёл.
+    """
+    result = _run_left_minutes_ago(30)
+
+    assert result["tone"] == "bad"
+    assert "истёк" in result["text"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_left_живой_срок_остаётся_живым():
+    """Регрессия наоборот: смена Math.round на Math.floor не должна была
+    задеть обычный случай — срок через много дней всё ещё «живой»."""
+    result = _run_left_minutes_ago(-30 * 24 * 60)  # через 30 дней
+
+    assert result["tone"] == ""
+    assert "истёк" not in result["text"]
+
+
+def _room_form_number_defaults_source() -> str:
+    """ROOM_FORM_NUMBER_DEFAULTS — то, чего не хватало ROOM_FORM_TEXT_FIELDS:
+    d65ce54 защитил четыре текстовых поля формы создания от стирания
+    таймером, но забыл про f-devices/f-people — поставить 20/10, отойти на
+    15 секунд, и они тихо вернутся к 5/3. Числовые поля никогда не пустые
+    (roomForm() задаёт им value="5"/"3"), поэтому formTouched() (пусто/не
+    пусто) здесь не годится — нужно сравнение с тем же значением, с которым
+    их отрисовали, тем же приёмом, что и у fieldsDirty() для правки.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const ROOM_FORM_NUMBER_DEFAULTS = .*", text)
+    assert match, "ROOM_FORM_NUMBER_DEFAULTS не найдена в app.js"
+    return match.group(0)
+
+
+def _run_room_form_number_defaults() -> dict:
+    result = subprocess.run(
+        ["node", "-e", f"{_room_form_number_defaults_source()}\nprocess.stdout.write(JSON.stringify(ROOM_FORM_NUMBER_DEFAULTS))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_ROOM_FORM_NUMBER_DEFAULTS_включает_оба_числовых_поля():
+    """Ровно те же значения, что value= в roomForm() — иначе guard решил
+    бы, что поле трогали, ещё до того, как хозяин к нему притронулся."""
+    assert _run_room_form_number_defaults() == {"f-devices": "5", "f-people": "3"}
