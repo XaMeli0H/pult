@@ -12,8 +12,12 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
-# «Up 34 minutes (healthy)» → срок и здоровье по отдельности.
-_STATUS = re.compile(r"^Up\s+(?P<uptime>.+?)(?:\s+\((?P<health>[a-z ]+)\))?$")
+# «Up 34 minutes» или «Up 2 days (healthy)» или «Up 5 seconds (health: starting)»
+# Парсим для запущенных контейнеров.
+_STATUS_UP = re.compile(r"^Up\s+(.+?)(?:\s+\((.+?)\))?$")
+# «Exited (0) 3 days ago» — остановленные контейнеры. Показываем время отключения,
+# чтобы заметить забытые контейнеры. Они важны, даже если не работают.
+_STATUS_EXITED = re.compile(r"^Exited\s+\([^)]+\)\s+(.+)$")
 # «0.0.0.0:5433->5432/tcp» — опубликованный. «8090/tcp» — внутренний.
 _PUBLISHED = re.compile(r":(\d+)->")
 
@@ -41,7 +45,27 @@ def parse(lines: list[str]) -> list[Container]:
             continue
         row = json.loads(line)
         labels = _labels(row.get("Labels") or "")
-        match = _STATUS.match(row.get("Status") or "")
+
+        # Парсим статус — может быть "Up ..." или "Exited (code) ...".
+        status = row.get("Status") or ""
+        uptime = ""
+        health = ""
+
+        # Пытаемся распознать "Up" формат (запущенный контейнер).
+        match = _STATUS_UP.match(status)
+        if match:
+            uptime = match.group(1) or ""
+            health = (match.group(2) or "").strip()
+            # Некоторые версии Docker добавляют "health: " перед значением.
+            if health.startswith("health: "):
+                health = health[8:]
+        else:
+            # Пытаемся распознать "Exited" формат (остановленный контейнер).
+            match = _STATUS_EXITED.match(status)
+            if match:
+                uptime = match.group(1) or ""
+                # health остаётся пустым для остановленных контейнеров
+
         # Внутренние порты на экране ни о чём не говорят: по ним никуда не
         # зайти. Оставляем только те, что опубликованы наружу.
         ports = sorted(set(_PUBLISHED.findall(row.get("Ports") or "")))
@@ -51,8 +75,8 @@ def parse(lines: list[str]) -> list[Container]:
                 project=labels.get("com.docker.compose.project", ""),
                 workdir=labels.get("com.docker.compose.project.working_dir", ""),
                 state=row.get("State") or "",
-                health=(match.group("health") or "") if match else "",
-                uptime=(match.group("uptime") or "") if match else "",
+                health=health,
+                uptime=uptime,
                 ports=ports,
             )
         )
@@ -67,12 +91,16 @@ def group(items: list[Container]) -> dict[str, list[Container]]:
 
 
 def read() -> list[Container]:
-    """Спрашивает Docker. Не запущен — пустой список, а не падение."""
+    """Спрашивает Docker. Не запущен — пустой список, а не падение.
+
+    Обрабатывает все ошибки (Docker не установлен, неверный JSON и т.д.) и
+    никогда не поднимает исключение — на экране будет просто пусто.
+    """
     try:
         out = subprocess.run(
             ["docker", "ps", "--all", "--format", "{{json .}}"],
             capture_output=True, text=True, timeout=10, check=True,
         )
-    except (OSError, subprocess.SubprocessError):
+        return parse(out.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
         return []
-    return parse(out.stdout.splitlines())

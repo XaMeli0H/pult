@@ -1,5 +1,8 @@
 """Чтение контейнеров: группировка по проектам и отсев требухи."""
 
+from unittest.mock import patch
+from subprocess import CompletedProcess
+
 from pult import containers
 
 # Формат — то, что печатает `docker ps --format '{{json .}}'`, плюс метки.
@@ -50,3 +53,39 @@ def test_строка_без_меток_не_роняет_разбор():
     parsed = containers.parse(['{"Names":"одинокий","State":"running","Status":"Up 1 hour","Ports":"","Labels":""}'])
 
     assert parsed[0].project == ""
+
+
+def test_остановленный_контейнер_показывает_время_остановки():
+    """Остановленные контейнеры важны — нужно видеть, как давно они упали."""
+    parsed = containers.parse(['{"Names":"stopped","State":"exited","Status":"Exited (0) 3 days ago",'
+                               '"Ports":"","Labels":"com.docker.compose.project=test,'
+                               'com.docker.compose.project.working_dir=/test"}'])
+
+    assert parsed[0].state == "exited"
+    assert parsed[0].uptime == "3 days ago"
+    assert parsed[0].health == ""
+
+
+def test_здоровье_с_двоеточием_извлекается_правильно():
+    """Некоторые версии Docker показывают (health: starting) вместо (starting)."""
+    parsed = containers.parse(['{"Names":"starting","State":"running","Status":"Up 5 seconds (health: starting)",'
+                               '"Ports":"","Labels":"com.docker.compose.project=test,'
+                               'com.docker.compose.project.working_dir=/test"}'])
+
+    assert parsed[0].uptime == "5 seconds"
+    assert parsed[0].health == "starting"
+
+
+def test_read_не_падает_при_невалидном_json():
+    """read() возвращает пустой список, если Docker вернул невалидный JSON,
+    вместо того чтобы поднять исключение."""
+    with patch('pult.containers.subprocess.run') as mock_run:
+        # Симулируем успешное выполнение docker ps, но с невалидным JSON
+        mock_run.return_value = CompletedProcess(
+            args=['docker', 'ps'],
+            returncode=0,
+            stdout='not-json-line\n',
+            stderr='',
+        )
+        result = containers.read()
+        assert result == []
