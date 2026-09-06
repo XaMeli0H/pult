@@ -11,6 +11,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# TOMLDecodeError нужен в except'е, чтобы ловить ошибки неверного TOML.
+TOMLDecodeError = tomllib.TOMLDecodeError
+
 DEFAULT_PORT = 7777
 
 
@@ -30,8 +33,9 @@ class Site:
 
 @dataclass(frozen=True)
 class TelematicLink:
+    """Подключение к API Telematic."""
     url: str
-    token: str
+    token: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -41,19 +45,33 @@ class Settings:
     services: list[Service] = field(default_factory=list)
     sites: list[Site] = field(default_factory=list)
     telematic: TelematicLink | None = None
+    problem: str = ""
 
 
 def load(path: str | Path = "pult.toml") -> Settings:
-    """Читает настройку. Нет файла — пульт всё равно показывает Docker."""
+    """Читает настройку. Нет файла — пульт всё равно показывает Docker.
+
+    На любой ошибке чтения или интерпретации возвращает умолчания с описанием
+    проблемы в поле problem, чтобы хозяин понял, что настройка не применилась.
+    """
     file = Path(path)
     if not file.exists():
         return Settings()
-    raw = tomllib.loads(file.read_text(encoding="utf-8"))
-    link = raw.get("telematic")
-    return Settings(
-        port=int(raw.get("port", DEFAULT_PORT)),
-        titles=dict(raw.get("titles", {})),
-        services=[Service(**item) for item in raw.get("services", [])],
-        sites=[Site(**item) for item in raw.get("sites", [])],
-        telematic=TelematicLink(url=link["url"], token=link["token"]) if link else None,
-    )
+
+    try:
+        raw = tomllib.loads(file.read_text(encoding="utf-8"))
+        link = raw.get("telematic")
+        return Settings(
+            port=int(raw.get("port", DEFAULT_PORT)),
+            titles=dict(raw.get("titles", {})),
+            services=[Service(**item) for item in raw.get("services", [])],
+            sites=[Site(**item) for item in raw.get("sites", [])],
+            telematic=TelematicLink(url=link["url"], token=link["token"]) if link else None,
+        )
+    except (OSError, TOMLDecodeError, KeyError, TypeError, ValueError) as e:
+        # OSError — не прочитан файл; TOMLDecodeError — неверный TOML;
+        # KeyError — нет поля в [telematic]; TypeError — неверный тип;
+        # ValueError — неверное значение. На любой ошибке показываем умолчания
+        # и описание проблемы, чтобы хозяин понял, что настройка не применилась.
+        problem = f"Настройка {file} не прочитана: {type(e).__name__}. Работаю на умолчаниях."
+        return Settings(problem=problem)
