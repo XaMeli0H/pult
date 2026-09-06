@@ -69,12 +69,5 @@ class Client:
         """
         return await self._send("POST", "/api/host/rooms", payload)
 
-    async def edit_room(self, room_id: int, payload: dict) -> tuple[int, Any]:
-        # Правка лимитов существующей комнаты — не в этой версии (нет
-        # вопроса — нет поля: экран не спрашивает, что менять). Метод
-        # заведён здесь ради симметрии с create_room/set_enabled на стороне
-        # клиента Telematic; маршрута и формы для него в пульте нет.
-        return await self._send("PUT", f"/api/host/rooms/{room_id}", payload)
-
     async def set_enabled(self, room_id: int, on: bool) -> tuple[int, Any]:
         return await self._send("POST", f"/api/host/rooms/{room_id}/{'enable' if on else 'disable'}")

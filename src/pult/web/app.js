@@ -53,6 +53,20 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString('ru') : 'ни разу
 // исхода безопасны для вставки в разметку.
 const limit = (used, cap) => (cap === -1 ? `${Number(used)}` : `${Number(used)} из ${Number(cap)}`)
 
+// Чистая логика без document — можно прогнать в Node без браузера, как и
+// esc() в test_web.py: истина, если хозяин хоть что-то успел вписать.
+const formTouched = (values) => values.some((v) => v)
+
+const ROOM_FORM_TEXT_FIELDS = ['f-company', 'f-contact', 'f-password', 'f-expires']
+
+// Заполнение формы (название, логин, пароль, срок) занимает больше 15
+// секунд — ровно столько, сколько ждёт периодический refresh(). Раньше он
+// перестраивал innerHTML секции целиком и стирал недописанное, будто
+// хозяин ничего и не вводил. Пока в форме есть текст — drawRooms() вообще
+// не трогает DOM, а не только сам инпут: только так стереть нечего.
+const roomFormBusy = () =>
+  formTouched(ROOM_FORM_TEXT_FIELDS.map((id) => document.getElementById(id)?.value))
+
 function roomForm() {
   return `<div class="card">
     <h2>Завести компанию</h2>
@@ -86,7 +100,15 @@ async function submitRoom() {
   const body = await answer.json()
   // textContent, не innerHTML: причину отказа (в т.ч. Telematic 409) вставляем
   // как текст, а не разметку — своей эскейпинг-функции здесь и не нужно.
-  if (answer.ok) { say.textContent = ''; refresh() }
+  if (answer.ok) {
+    say.textContent = ''
+    // Очищаем поля сами: иначе roomFormBusy() увидел бы «занятую» форму
+    // (в ней ещё лежит то, что только что успешно отправили) и следующий
+    // refresh() ниже не перерисовал бы карточки — а свежую компанию как
+    // раз нужно увидеть сразу.
+    ROOM_FORM_TEXT_FIELDS.forEach((id) => { document.getElementById(id).value = '' })
+    refresh()
+  }
   else { say.className = 'bad'; say.textContent = body.detail || 'Не получилось.' }
 }
 
@@ -96,6 +118,7 @@ async function switchRoom(id, on) {
 }
 
 async function drawRooms() {
+  if (roomFormBusy()) return
   const data = await (await fetch('/api/rooms')).json()
   const box = document.getElementById('rooms')
   if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }

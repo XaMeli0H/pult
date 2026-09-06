@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -62,3 +63,48 @@ def test_esc_не_трогает_обычный_текст():
     """Обычные названия и пути не должны портиться экранированием."""
     assert _run_esc("Телематика") == "Телематика"
     assert _run_esc("/Users/ruslan/lifeforge") == "/Users/ruslan/lifeforge"
+
+
+def _form_touched_source() -> str:
+    """Достаёт определение formTouched() — той же чистой логики (без
+    document), которую drawRooms() дёргает через roomFormBusy() перед тем,
+    как перерисовать innerHTML секции «Компании».
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const formTouched = .*", text)
+    assert match, "formTouched() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_form_touched(values: list) -> bool:
+    result = subprocess.run(
+        ["node", "-e", f"{_form_touched_source()}\nprocess.stdout.write(String(formTouched({json.dumps(values)})))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout == "true"
+
+
+# DOM-тест здесь был бы избыточен (см. модульный докстринг): guard —
+# чистая функция от списка значений, а не от document, специально ради
+# того, чтобы её можно было прогнать так же, как esc() — без браузера.
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_formTouched_пустая_форма_не_считается_занятой():
+    """До первой отрисовки document.getElementById(...) даёт null, а '?.value'
+    на нём — undefined; после отрисовки пустого поля — ''. Null здесь и в
+    JSON, и по правилам JS одинаково ложен для .some(v => v), так что null
+    честно замещает недостижимый из Python undefined. Оба случая обязаны
+    читаться как «форма свободна» — иначе guard навсегда заблокировал бы
+    периодический refresh() ещё до того, как хозяин хоть что-то напечатал.
+    """
+    assert _run_form_touched([None, None, None, None]) is False
+    assert _run_form_touched(["", "", "", ""]) is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_formTouched_замечает_недописанное():
+    """Хоть одно непустое поле — форма занята: периодический refresh() не
+    должен её трогать, пока хозяин печатает название, логин, пароль или
+    выбирает срок — ровно то, что раньше стиралось за 15 секунд.
+    """
+    assert _run_form_touched(["Ромашка", "", "", ""]) is True
+    assert _run_form_touched(["", "", "", "2026-10-06"]) is True
