@@ -1,0 +1,69 @@
+"""Пульт: сервер и два экрана."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import containers, outside
+from .config import Settings
+
+WEB = Path(__file__).parent / "web"
+
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(title="Пульт", docs_url=None, redoc_url=None)
+
+    @app.get("/api/projects")
+    async def projects() -> dict:
+        grouped = containers.group(containers.read())
+        found = []
+        for name, items in sorted(grouped.items()):
+            up = sum(1 for c in items if c.state == "running")
+            found.append({
+                "id": name,
+                "title": settings.titles.get(name, name),
+                # Проект, которому не дали имени, — незнакомый. Именно такой
+                # висел здесь две недели, и заметить его было неоткуда.
+                "known": name in settings.titles,
+                "workdir": items[0].workdir,
+                "up": up,
+                "total": len(items),
+                "uptime": next((c.uptime for c in items if c.state == "running"), ""),
+                "ports": sorted({p for c in items for p in c.ports}),
+                "sick": [c.name for c in items if c.health == "unhealthy"],
+            })
+
+        async with httpx.AsyncClient() as client:
+            sites = await asyncio.gather(
+                *(outside.check_site(client, s) for s in settings.sites)
+            )
+        services = [outside.check_service(s) for s in settings.services]
+
+        # Заметки складываются, а не заменяют друг друга: если Docker молчит
+        # и настройка не прочиталась, хозяин должен увидеть обе причины.
+        notes = []
+        if not found:
+            notes.append("Docker не отвечает — контейнеры не видны.")
+        if settings.problem:
+            notes.append(settings.problem)
+
+        return {
+            "projects": found,
+            "services": services,
+            "sites": list(sites),
+            "note": " ".join(notes),
+        }
+
+    app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+    @app.get("/")
+    async def page() -> FileResponse:
+        return FileResponse(WEB / "index.html")
+
+    return app
