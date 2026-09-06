@@ -446,3 +446,168 @@ def test_fetchJSON_обрыв_сети_не_бросает_и_логирует()
     result = _run_fetchjson("() => Promise.reject(new Error('network down'))")
     assert result["result"] is None
     assert result["errored"] == 1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_send_битое_json_тело_при_200_логируется():
+    """R5 была именно про это: браузерный сбой не должен пропадать
+    бесследно. answer.json() кидает и на 200 с испорченным телом — этот
+    путь ловится внутренним catch(parseError) в send(), но раньше молчал
+    точно так же, как молчал catch в fetchJSON() до предыдущей правки:
+    один и тот же класс дефекта, до которого R5 тогда не добрался, потому
+    что чинил только fetchJSON(), а не send()."""
+    script = (
+        "global.fetch = () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('bad json')) })\n"
+        "const calls = []\n"
+        "console.error = (e) => calls.push(String(e))\n"
+        f"{_send_source()}\n"
+        "send('/x', {}).then((r) => process.stdout.write(JSON.stringify({ result: r, errored: calls.length })))"
+    )
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=5)
+    payload = json.loads(result.stdout)
+    assert payload["result"] == {"ok": True, "detail": ""}
+    assert payload["errored"] == 1
+
+
+def _switchroom_source() -> str:
+    """switchRoom() — единственное действие на экране «Компании», которое
+    не пишет в DOM напрямую: раньше оно писало (`say.textContent = ...`),
+    затем правка R1 заменила это на send()+switchFailed без единой прямой
+    записи, положившись на то, что drawRooms() перерисует #e-say-N сама —
+    но drawRooms() выходит раньше срока, пока где-то на экране правится
+    другое поле, и тогда карточка вообще не трогается. Третий раз одно и
+    то же действие оказывается немым в новой форме — фикс держит оба
+    механизма сразу: карту (переживает тик) и прямую запись (видна сразу,
+    не дожидаясь тика и не завися от паузы)."""
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"async function switchRoom\(.*?\n\}", text, re.DOTALL)
+    assert match, "switchRoom() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_switchroom(fetch_impl_js: str, has_say_element: bool) -> dict:
+    # Свой минимальный document — не jsdom, а буквально один метод, который
+    # использует сама switchRoom(). switchFailed/refresh — те же
+    # module-level имена, что в app.js, определены здесь заново: реальный
+    # Map и настоящий (пустой) refresh(), чтобы увидеть отдельно от
+    # перерисовки, что пишет именно switchRoom(). send() включена как
+    # есть — switchRoom() зовёт её напрямую, это не то, что здесь
+    # проверяется, но без неё скрипт просто не соберётся.
+    script = f"""
+    global.fetch = {fetch_impl_js}
+    const say = {{ className: '', textContent: '' }}
+    global.document = {{ getElementById: (id) => (id === 'e-say-1' && {str(has_say_element).lower()}) ? say : null }}
+    const switchFailed = new Map()
+    function refresh() {{}}
+    {_send_source()}
+    {_switchroom_source()}
+    switchRoom(1, true).then(() => process.stdout.write(JSON.stringify({{
+      say, failedHas: switchFailed.has('1'),
+    }})))
+    """
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=5)
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_отказ_пишет_в_DOM_напрямую_а_не_только_в_карту():
+    """Именно то, чего не хватало: раньше switchRoom() полагалась
+    исключительно на switchFailed + refresh()->drawRooms(), а drawRooms()
+    ничего не рисует, пока активна пауза (правка другого поля на другой
+    карточке) — сообщение не появлялось нигде до тех пор, пока хозяин не
+    закончит стороннюю правку. refresh() здесь — no-op: если say всё равно
+    получает текст, это заслуга исключительно прямой записи в switchRoom(),
+    а не перерисовки."""
+    result = _run_switchroom(
+        "() => Promise.resolve({ ok: false, json: () => Promise.resolve({ detail: 'Занято.' }) })",
+        has_say_element=True,
+    )
+    assert result["say"] == {"className": "bad", "textContent": "Занято."}
+    assert result["failedHas"] is True
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_успех_не_трогает_DOM_и_чистит_карту():
+    result = _run_switchroom(
+        "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })",
+        has_say_element=True,
+    )
+    assert result["say"] == {"className": "", "textContent": ""}
+    assert result["failedHas"] is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_без_элемента_на_странице_не_бросает():
+    """Секция могла быть перерисована в note об отказе fetch (см.
+    fetchJSON) между кликом и ответом — #e-say-N в разметке тогда вообще
+    нет. Guard `if (say)` обязателен, а не просто удобен."""
+    result = _run_switchroom(
+        "() => Promise.resolve({ ok: false, json: () => Promise.resolve({ detail: 'Занято.' }) })",
+        has_say_element=False,
+    )
+    assert result["failedHas"] is True
+
+
+def _submitedit_source() -> str:
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"async function submitEdit\(.*?\n\}", text, re.DOTALL)
+    assert match, "submitEdit() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_submitedit(fetch_impl_js: str, prefill_switch_failed: bool) -> dict:
+    # Свой минимальный document, как у switchRoom() выше: не jsdom, а
+    # ровно те методы/поля, которые реально читает submitEdit() —
+    # getElementById для #e-say-1, querySelector по data-field для каждого
+    # поля правки, querySelectorAll для обновления data-baseline.
+    prefill = "switchFailed.set('1', 'Не получилось.')" if prefill_switch_failed else ""
+    script = f"""
+    global.fetch = {fetch_impl_js}
+    const say = {{ className: '', textContent: '' }}
+    const fields = {{
+      forever: {{ checked: false, type: 'checkbox', dataset: {{}} }},
+      expiresAt: {{ value: '', disabled: false, type: 'date', dataset: {{}} }},
+      deviceLimit: {{ value: '', type: 'number', dataset: {{}} }},
+      userLimit: {{ value: '', type: 'number', dataset: {{}} }},
+    }}
+    global.document = {{
+      getElementById: (id) => (id === 'e-say-1' ? say : null),
+      querySelector: (sel) => {{ const m = sel.match(/data-field="([^"]+)"/); return m ? fields[m[1]] : null }},
+      querySelectorAll: (sel) => Object.values(fields),
+    }}
+    const switchFailed = new Map()
+    {prefill}
+    function refresh() {{}}
+    const limitPayload = (raw) => (raw === '' ? -1 : Number(raw))
+    {_send_source()}
+    {_submitedit_source()}
+    submitEdit(1).then(() => process.stdout.write(JSON.stringify({{ failedHas: switchFailed.has('1'), say }})))
+    """
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=5)
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_submitEdit_успех_чистит_старый_отказ_переключения():
+    """«Сохранить» чистило #e-say-N, но не switchFailed — 15 секунд
+    спустя следующий refresh() снова рисовал старое «Не получилось.» от
+    давно прошедшего неудачного переключения, как будто только что
+    провалилась только что успешная правка лимита."""
+    result = _run_submitedit(
+        "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })",
+        prefill_switch_failed=True,
+    )
+    assert result["failedHas"] is False
+    assert result["say"]["textContent"] == ""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_submitEdit_отказ_не_трогает_switchFailed():
+    """Отказ самой правки — не про переключение; запись switchFailed
+    (если она есть) не должна ни появляться, ни исчезать от него."""
+    result = _run_submitedit(
+        "() => Promise.resolve({ ok: false, json: () => Promise.resolve({ detail: 'Конфликт.' }) })",
+        prefill_switch_failed=True,
+    )
+    assert result["failedHas"] is True
+    assert result["say"] == {"className": "bad", "textContent": "Конфликт."}
