@@ -37,8 +37,87 @@ SAFE_PREFIXES = ("esc(", "Number(", "dot(", "limit(", "limitField(", "roomForm("
 KNOWN_SAFE_BARE = {"срок.tone", "dateValue", "forever", "FETCH_FAILED_NOTE"}
 
 
+def _is_string_literal(s: str) -> bool:
+    s = s.strip()
+    return len(s) >= 2 and s[0] == s[-1] and s[0] in "'\""
+
+
+def _is_backtick_literal(s: str) -> bool:
+    s = s.strip()
+    return len(s) >= 2 and s.startswith("`") and s.endswith("`")
+
+
+def _ternary_parts(expr: str) -> tuple[str, str] | None:
+    """Верхнеуровневый (не внутри строк/шаблонов/скобок) разбор
+    `cond ? a : b` — условие не проверяется (оно не окажется в разметке
+    текстом), важны только ветки a и b. Возвращает (a, b) или None, если
+    expr — не тернарник верхнего уровня.
+    """
+    depth = 0
+    q_idx = None
+    i = 0
+    n = len(expr)
+    while i < n:
+        c = expr[i]
+        if c in "'\"":
+            quote = c
+            i += 1
+            while i < n and expr[i] != quote:
+                i += 2 if expr[i] == "\\" else 1
+            i += 1
+            continue
+        if c == "`":
+            i += 1
+            tdepth = 0
+            while i < n:
+                if expr[i] == "\\":
+                    i += 2
+                    continue
+                if expr[i] == "`" and tdepth == 0:
+                    i += 1
+                    break
+                if expr[i:i + 2] == "${":
+                    tdepth += 1
+                    i += 2
+                    continue
+                if expr[i] == "}" and tdepth > 0:
+                    tdepth -= 1
+                i += 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "?" and depth == 0 and q_idx is None:
+            q_idx = i
+        elif c == ":" and depth == 0 and q_idx is not None:
+            return expr[q_idx + 1:i].strip(), expr[i + 1:].strip()
+        i += 1
+    return None
+
+
+def _is_safe_ternary_branch(s: str) -> bool:
+    """Ветка тернарника безопасна, только если это буквальная строка,
+    вложенный template literal, или — рекурсивно — ещё один такой же
+    тернарник (`ill ? 'ill' : up ? 'up' : 'down'` — цепочка, не одна пара)."""
+    if _is_string_literal(s) or _is_backtick_literal(s):
+        return True
+    nested = _ternary_parts(s)
+    if nested:
+        return _is_safe_ternary_branch(nested[0]) and _is_safe_ternary_branch(nested[1])
+    return False
+
+
 def _is_ternary(expr: str) -> bool:
-    return " ? " in expr and " : " in expr
+    # Раньше — "есть ' ? ' и ' : '" где угодно в строке: под это подходил и
+    # `r.company ? r.company : 'без имени'` — не тернарник литералов, а
+    # ветка с самим r.company, сырым и ничем не обёрнутым. Теперь ветки
+    # разбираются по-настоящему и обе обязаны быть литералами.
+    parts = _ternary_parts(expr)
+    if not parts:
+        return False
+    a, b = parts
+    return _is_safe_ternary_branch(a) and _is_safe_ternary_branch(b)
 
 
 def _is_safe(expr: str) -> bool:
@@ -49,10 +128,12 @@ def _is_safe(expr: str) -> bool:
         return True
     if _is_ternary(e):
         return True
-    if ".map(" in e:
+    if ".map(" in e and "`" in e:
         # data.rooms.map((r) => `...`).join('') — сам маппер строит новые
-        # шаблонные литералы, и каждый из них — самостоятельный литерал,
-        # который этот же сканер найдёт и проверит отдельно.
+        # шаблонные литералы (проверяются этим же сканером отдельно).
+        # Требование бэктика отсекает `p.sick.map(c => c.name).join(', ')`
+        # — тоже .map(), но никакой разметки не строит, а просто клеит
+        # сырые имена контейнеров в текст.
         return True
     if re.fullmatch(r"\[(?:\.\.\.[A-Za-z_$][\w$]*)(?:,\s*\.\.\.[A-Za-z_$][\w$]*)*\]\.join\(''\)", e):
         # [...cards, ...extras].join('') — склейка уже проверенных по
@@ -136,3 +217,19 @@ def test_каждая_подстановка_в_html_обёрнута():
         "Подстановка без esc()/Number()/доверенного помощника в HTML-шаблоне: "
         f"{нарушения!r}"
     )
+
+
+def test_псевдотернарник_с_сырой_веткой_не_считается_безопасным():
+    """r.company ? r.company : 'без имени' — старое правило («есть ' ? ' и
+    ' : ' где-то в строке») пропускало это как «тернарник», хотя одна из
+    веток — не литерал, а то самое сырое значение, которое и должно быть
+    экранировано."""
+    assert not _is_safe("r.company ? r.company : 'без имени'")
+
+
+def test_map_без_шаблонного_литерала_не_считается_безопасным():
+    """p.sick.map(c => c.name).join(', ') — .map(), но не строит разметку:
+    результат — сырые имена контейнеров без единой обёртки. Старое правило
+    («есть .map( где-то в строке») пропускало любой .map(), не только те,
+    что действительно собирают проверяемые по отдельности литералы."""
+    assert not _is_safe("p.sick.map(c => c.name).join(', ')")

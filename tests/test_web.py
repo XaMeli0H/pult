@@ -339,3 +339,110 @@ def test_ROOM_FORM_NUMBER_DEFAULTS_включает_оба_числовых_по
     """Ровно те же значения, что value= в roomForm() — иначе guard решил
     бы, что поле трогали, ещё до того, как хозяин к нему притронулся."""
     assert _run_room_form_number_defaults() == {"f-devices": "5", "f-people": "3"}
+
+
+def _send_source() -> str:
+    """send() — единственное место, где submitRoom()/submitEdit()/
+    switchRoom() трогают fetch(): раньше каждый делал это по-своему (или,
+    как switchRoom, вообще не проверял ответ), и обрыв сети между запросом
+    и разбором ответа — самый частый случай (перезапуск пульта с открытой
+    вкладкой) — валился необработанным исключением прямо там, где сказать
+    хозяину «не получилось» важнее всего. send() — только fetch, без
+    document: тестируется в Node подменой глобального fetch, без DOM.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"async function send\(.*?\n\}", text, re.DOTALL)
+    assert match, "send() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_send(fetch_impl_js: str, options_js: str = "{}") -> dict:
+    script = (
+        f"global.fetch = {fetch_impl_js}\n"
+        f"{_send_source()}\n"
+        f"send('/x', {options_js}).then((r) => process.stdout.write(JSON.stringify(r)))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=5,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_send_успех_без_detail():
+    result = _run_send("() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })")
+    assert result == {"ok": True, "detail": ""}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_send_отказ_сервера_доносит_detail():
+    result = _run_send(
+        "() => Promise.resolve({ ok: false, json: () => Promise.resolve({ detail: 'Занято.' }) })"
+    )
+    assert result == {"ok": False, "detail": "Занято."}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_send_обрыв_сети_не_бросает():
+    """Ровно тот сценарий, из-за которого switchRoom молчал: fetch()
+    отклоняет промис (обрыв сети, перезапуск пульта с открытой вкладкой —
+    самый частый случай). Раньше это было необработанным исключением;
+    send() обязана вернуть объект, а не упасть."""
+    result = _run_send("() => Promise.reject(new Error('network down'))")
+    assert result["ok"] is False
+    assert result["detail"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_send_не_json_тело_не_бросает():
+    """Тело не JSON — например, простой текст 400 от нового Host-guard'а
+    или страница 500 от сервера, который сам упал где-то на полпути.
+    answer.json() кидает SyntaxError, который раньше никто не ловил ни в
+    одном из трёх «пишущих» путей."""
+    result = _run_send(
+        "() => Promise.resolve({ ok: false, json: () => Promise.reject(new SyntaxError('not json')) })"
+    )
+    assert result["ok"] is False
+
+
+def _fetchjson_source() -> str:
+    """fetchJSON() — единственное место, где drawProjects()/drawRooms()
+    трогают fetch(): раньше эти два try/catch ловили исключение молча —
+    ни одной строчки в консоли, хотя сервер к этому моменту уже пишет свой
+    отказ в лог, а браузер оставался единственным местом в репозитории,
+    где сбой не оставлял следа вообще. Тоже только fetch, без document —
+    тестируется в Node так же, как send()."""
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"async function fetchJSON\(.*?\n\}", text, re.DOTALL)
+    assert match, "fetchJSON() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_fetchjson(fetch_impl_js: str) -> dict:
+    script = (
+        f"global.fetch = {fetch_impl_js}\n"
+        "const calls = []\n"
+        "console.error = (e) => calls.push(String(e))\n"
+        f"{_fetchjson_source()}\n"
+        "fetchJSON('/x').then((r) => process.stdout.write(JSON.stringify({ result: r, errored: calls.length })))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=5,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_fetchJSON_успех_возвращает_тело():
+    result = _run_fetchjson("() => Promise.resolve({ json: () => Promise.resolve({ a: 1 }) })")
+    assert result == {"result": {"a": 1}, "errored": 0}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_fetchJSON_обрыв_сети_не_бросает_и_логирует():
+    """Раньше единственным следом отказа было исчезновение содержимого
+    экрана — ни одной записи ни в консоли, ни где-либо ещё. console.error
+    — чтобы сбой было видно хотя бы там, где сервер и так уже видно."""
+    result = _run_fetchjson("() => Promise.reject(new Error('network down'))")
+    assert result["result"] is None
+    assert result["errored"] == 1

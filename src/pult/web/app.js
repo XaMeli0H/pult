@@ -17,35 +17,46 @@ const esc = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[ch])
 
-// Единственный текст паузы-по-сбою на весь файл: сеть/сервер могут отвалиться
-// (перезапуск пульта с открытой вкладкой — самый частый случай) в любой
-// момент между запросом и разбором ответа. Без try/catch промис просто
-// падает, innerHTML не переприсваивается, и секция остаётся такой, какой её
-// оставил index.html — то есть пустой, тогда как спецификация прямо
-// требует словами объяснять именно такие случаи (см. «Docker не запущен»).
-const FETCH_FAILED_NOTE = 'Пульт не отвечает — обновите страницу через минуту.'
+// «Обновите страницу» здесь была бы неправдой: периодический refresh() сам
+// пробует ещё раз через 15 секунд, страница оживает сама, ничего делать
+// не нужно — текст обязан говорить, что происходит на самом деле.
+const FETCH_FAILED_NOTE = 'Пульт не отвечает — обновление возобновится само через 15 секунд.'
+
+// Единственное место, где drawProjects()/drawRooms() трогают fetch(): сеть
+// и сервер могут отвалиться в любой момент между запросом и разбором
+// ответа — перезапуск пульта с открытой вкладкой, самый частый случай.
+// try/catch — только вокруг fetch+parse, не вокруг построения карточек в
+// вызывающей функции: иначе настоящий баг в разметке (не в сети) был бы
+// неверно диагностирован тем же самым «Пульт не отвечает». console.error —
+// чтобы сам сбой не пропал совсем: сервер логирует свои отказы, браузер
+// был единственным местом в репозитории, где что-то падало молча.
+async function fetchJSON(url) {
+  try {
+    return await (await fetch(url)).json()
+  } catch (e) {
+    console.error(e)
+    return null
+  }
+}
 
 async function drawProjects() {
   const box = document.getElementById('projects')
-  try {
-    const data = await (await fetch('/api/projects')).json()
-    const cards = data.projects.map((p) => `
-      <div class="card ${p.known ? '' : 'stranger'}">
-        <h2>${dot(p.up > 0, p.sick.length > 0)}${esc(p.title)}</h2>
-        <div class="row"><span>Поднято</span><b>${Number(p.up)} из ${Number(p.total)}</b></div>
-        ${p.uptime ? `<div class="row"><span>Работает</span><b>${esc(p.uptime)}</b></div>` : ''}
-        ${p.ports.length ? `<div class="row"><span>Порты</span><b>${esc(p.ports.join(', '))}</b></div>` : ''}
-        ${p.known ? '' : `<div class="path">${esc(p.workdir)}</div>`}
-      </div>`)
-    const extras = [...data.services, ...data.sites].map((s) => `
-      <div class="card"><h2>${dot(s.alive, false)}${esc(s.name)}</h2>
-        <div class="row"><span>${s.url ? 'Адрес' : 'Служба'}</span><b>${s.alive ? 'отвечает' : 'молчит'}</b></div>
-      </div>`)
-    box.innerHTML = (data.note ? `<p class="note">${esc(data.note)}</p>` : '')
-      + `<div class="grid">${[...cards, ...extras].join('')}</div>`
-  } catch (e) {
-    box.innerHTML = `<p class="note">${FETCH_FAILED_NOTE}</p>`
-  }
+  const data = await fetchJSON('/api/projects')
+  if (!data) { box.innerHTML = `<p class="note">${FETCH_FAILED_NOTE}</p>`; return }
+  const cards = data.projects.map((p) => `
+    <div class="card ${p.known ? '' : 'stranger'}">
+      <h2>${dot(p.up > 0, p.sick.length > 0)}${esc(p.title)}</h2>
+      <div class="row"><span>Поднято</span><b>${Number(p.up)} из ${Number(p.total)}</b></div>
+      ${p.uptime ? `<div class="row"><span>Работает</span><b>${esc(p.uptime)}</b></div>` : ''}
+      ${p.ports.length ? `<div class="row"><span>Порты</span><b>${esc(p.ports.join(', '))}</b></div>` : ''}
+      ${p.known ? '' : `<div class="path">${esc(p.workdir)}</div>`}
+    </div>`)
+  const extras = [...data.services, ...data.sites].map((s) => `
+    <div class="card"><h2>${dot(s.alive, false)}${esc(s.name)}</h2>
+      <div class="row"><span>${s.url ? 'Адрес' : 'Служба'}</span><b>${s.alive ? 'отвечает' : 'молчит'}</b></div>
+    </div>`)
+  box.innerHTML = (data.note ? `<p class="note">${esc(data.note)}</p>` : '')
+    + `<div class="grid">${[...cards, ...extras].join('')}</div>`
 }
 
 const day = 86400000
@@ -148,6 +159,33 @@ const dateOnly = (iso) => {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)
 }
 
+// Единственное место, где submitRoom()/submitEdit()/switchRoom() трогают
+// fetch(). Раньше каждый делал это по-своему — switchRoom вообще не читал
+// ответ, а два других не переживали ни обрыва сети, ни тела не в формате
+// JSON (простой текст 400 от Host-guard'а, страница 500 от упавшего
+// сервера): answer.json() кидает SyntaxError, fetch() отклоняет промис
+// при разрыве соединения — перезапуск пульта с открытой вкладкой, самый
+// частый случай. Не бросает никогда: любой отказ — это { ok: false,
+// detail } с человеческим текстом, а не необработанное исключение прямо
+// там, где сказать хозяину «не получилось» важнее всего на экране.
+async function send(url, options) {
+  try {
+    const answer = await fetch(url, options)
+    let detail = ''
+    try {
+      const body = await answer.json()
+      detail = body.detail || ''
+    } catch (parseError) {
+      // Тело не JSON — само по себе не причина отказа, но и не источник
+      // текста для хозяина; answer.ok ниже всё равно скажет правду.
+    }
+    return { ok: answer.ok, detail }
+  } catch (networkError) {
+    console.error(networkError)
+    return { ok: false, detail: 'Пульт не отвечает — попробуйте ещё раз через минуту.' }
+  }
+}
+
 function roomForm() {
   return `<div class="card">
     <h2>Завести компанию</h2>
@@ -167,7 +205,7 @@ function roomForm() {
 async function submitRoom() {
   const say = document.getElementById('f-say')
   const date = document.getElementById('f-expires').value
-  const answer = await fetch('/api/rooms', {
+  const { ok, detail } = await send('/api/rooms', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       company: document.getElementById('f-company').value,
@@ -178,10 +216,9 @@ async function submitRoom() {
       expiresAt: date ? new Date(date).toISOString() : null,
     }),
   })
-  const body = await answer.json()
   // textContent, не innerHTML: причину отказа (в т.ч. Telematic 409) вставляем
   // как текст, а не разметку — своей эскейпинг-функции здесь и не нужно.
-  if (answer.ok) {
+  if (ok) {
     say.textContent = ''
     // Очищаем поля сами: иначе roomFormBusy() увидел бы «занятую» форму
     // (в ней ещё лежит то, что только что успешно отправили) и следующий
@@ -194,25 +231,28 @@ async function submitRoom() {
     Object.entries(ROOM_FORM_NUMBER_DEFAULTS).forEach(([id, def]) => { document.getElementById(id).value = def })
     refresh()
   }
-  else { say.className = 'bad'; say.textContent = body.detail || 'Не получилось.' }
+  else { say.className = 'bad'; say.textContent = detail || 'Не получилось.' }
 }
 
+// Отказавшие «Включить»/«Выключить», по id комнаты (строкой): drawRooms()
+// перестраивает всю сетку каждые 15 секунд, и без этой памяти текст в
+// #e-say-N из switchRoom() ниже неизбежно стирался бы следующим же тиком,
+// хотя ничего не решилось, — компания только что оплатила или её как раз
+// пора отключить, а хозяин видел бы «всё в порядке» уже через 15 секунд
+// после настоящего отказа. Держим запись до следующего успешного
+// переключения этой же карточки — не до какого-то отдельного «прочитано»,
+// а до результата, ради которого хозяин вообще нажимал кнопку. Карточка
+// при этом продолжает как обычно обновлять остальные свои поля (машины,
+// последний вход) — в отличие от паузы при незаконченной правке, здесь
+// незачем замораживать всю панель ради одной кнопки.
+const switchFailed = new Map()
+
 async function switchRoom(id, on) {
-  // Раньше ответ не читался вовсе: неудачное «Включить»/«Выключить» —
-  // самое дорогое по цене ошибки действие на экране (компания только что
-  // оплатила, или её как раз пора отключить) — терялось молча, и хозяин
-  // не мог отличить «пауза» от «не получилось». Те же say/refresh, что и
-  // у submitRoom()/submitEdit().
-  const say = document.getElementById(`e-say-${id}`)
-  const answer = await fetch(`/api/rooms/${id}/${on ? 'enable' : 'disable'}`, { method: 'POST' })
-  const body = await answer.json()
-  if (answer.ok) {
-    if (say) say.textContent = ''
-    refresh()
-  } else if (say) {
-    say.className = 'bad'
-    say.textContent = body.detail || 'Не получилось.'
-  }
+  const key = String(id)
+  const { ok, detail } = await send(`/api/rooms/${id}/${on ? 'enable' : 'disable'}`, { method: 'POST' })
+  if (ok) switchFailed.delete(key)
+  else switchFailed.set(key, detail || 'Не получилось.')
+  refresh()
 }
 
 // «Без срока» отключает поле даты, чтобы не держать на экране два
@@ -241,12 +281,11 @@ async function submitEdit(id) {
   if (forever) payload.clearExpiry = true
   else if (date) payload.expiresAt = new Date(date).toISOString()
 
-  const answer = await fetch(`/api/rooms/${id}`, {
+  const { ok, detail } = await send(`/api/rooms/${id}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
-  const body = await answer.json()
-  if (answer.ok) {
+  if (ok) {
     say.textContent = ''
     // "Отпускаем" baseline на только что сохранённые значения — иначе
     // editFieldsBusy() увидел бы карточку по-прежнему «в правке» и
@@ -257,7 +296,7 @@ async function submitEdit(id) {
     refresh()
   } else {
     say.className = 'bad'
-    say.textContent = body.detail || 'Не получилось.'
+    say.textContent = detail || 'Не получилось.'
   }
 }
 
@@ -281,61 +320,64 @@ async function drawRooms() {
     return
   }
   if (note) note.hidden = true
-  try {
-    const data = await (await fetch('/api/rooms')).json()
-    if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
-    roomNames = Object.fromEntries(data.rooms.map((r) => [String(Number(r.id)), r.company]))
-    const p = data.passport
-    const head = p ? `<p class="note" style="color:var(--dim)">
-        Telematic ${esc(p.version)} · машин ${Number(p.devices)}, на связи ${Number(p.online)} ·
-        последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
-    box.innerHTML = `<p id="pause-note" class="note" hidden></p>` + head + `<div class="grid">${data.rooms.map((r) => {
-      const срок = left(r.expiresAt)
-      const forever = !r.expiresAt
-      const dateValue = dateOnly(r.expiresAt)
-      // r.id и r.disabled летят внутрь атрибута onclick — не в текст, а в
-      // разметку с исполняемым JS. esc() экранирует под HTML-текст, но не
-      // спасает от разрыва атрибута произвольной строкой. Number(...) и
-      // жёсткий выбор 'true'/'false' гарантируют, что в атрибуте окажется
-      // либо число, либо один из двух буквальных токенов — что бы ни прислал
-      // API. Та же логика — для id в data-room и лимитов в value/data-baseline
-      // полей правки ниже: это атрибуты, а не текст, и произвольная строка
-      // там способна разорвать разметку, а не просто остаться некрасивой.
-      return `<div class="card">
-        <h2>${dot(!r.disabled, false)}${esc(r.company)}</h2>
-        <div class="row"><span>Машин</span><b>${limit(r.devices, r.deviceLimit)}</b></div>
-        <div class="row"><span>Сотрудников</span><b>${limit(r.people, r.userLimit)}</b></div>
-        <div class="row"><span>Оплачено</span><b class="${срок.tone}">${esc(срок.text)}</b></div>
-        <div class="row"><span>Заходили</span><b>${esc(when(r.lastSeen))}</b></div>
-        ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
-        <div class="edit">
-          <div class="pair">
-            <input data-room="${Number(r.id)}" data-field="deviceLimit" type="number" placeholder="без предела"
-              value="${limitField(r.deviceLimit)}" data-baseline="${limitField(r.deviceLimit)}" title="Предел машин">
-            <input data-room="${Number(r.id)}" data-field="userLimit" type="number" placeholder="без предела"
-              value="${limitField(r.userLimit)}" data-baseline="${limitField(r.userLimit)}" title="Предел сотрудников">
-          </div>
-          <input data-room="${Number(r.id)}" data-field="expiresAt" type="date" title="Оплачено до"
-            value="${dateValue}" data-baseline="${dateValue}" ${forever ? 'disabled' : ''}>
-          <label class="forever">
-            <input data-room="${Number(r.id)}" data-field="forever" type="checkbox"
-              data-baseline="${forever}" ${forever ? 'checked' : ''}
-              onchange="toggleForever(${Number(r.id)})">
-            Без срока
-          </label>
-          <div class="row-actions">
-            <button onclick="submitEdit(${Number(r.id)})">Сохранить</button>
-            <button class="switch" onclick="switchRoom(${Number(r.id)}, ${r.disabled ? 'true' : 'false'})">
-              ${r.disabled ? 'Включить' : 'Выключить'}</button>
-          </div>
-          <p id="e-say-${Number(r.id)}"></p>
+  const data = await fetchJSON('/api/rooms')
+  if (!data) { box.innerHTML = `<p class="note">${FETCH_FAILED_NOTE}</p>`; return }
+  if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
+  roomNames = Object.fromEntries(data.rooms.map((r) => [String(Number(r.id)), r.company]))
+  const p = data.passport
+  const head = p ? `<p class="note" style="color:var(--dim)">
+      Telematic ${esc(p.version)} · машин ${Number(p.devices)}, на связи ${Number(p.online)} ·
+      последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
+  box.innerHTML = `<p id="pause-note" class="note" hidden></p>` + head + `<div class="grid">${data.rooms.map((r) => {
+    const срок = left(r.expiresAt)
+    const forever = !r.expiresAt
+    const dateValue = dateOnly(r.expiresAt)
+    // Отказ от прошлого «Включить»/«Выключить» этой карточки, если он
+    // ещё не разрешён следующим успешным переключением (см. switchFailed
+    // выше) — подставляется заново при каждой перерисовке, а не только в
+    // момент клика, иначе следующий же тик стёр бы его вместе со всей
+    // сеткой.
+    const switchError = switchFailed.get(String(Number(r.id))) || ''
+    // r.id и r.disabled летят внутрь атрибута onclick — не в текст, а в
+    // разметку с исполняемым JS. esc() экранирует под HTML-текст, но не
+    // спасает от разрыва атрибута произвольной строкой. Number(...) и
+    // жёсткий выбор 'true'/'false' гарантируют, что в атрибуте окажется
+    // либо число, либо один из двух буквальных токенов — что бы ни прислал
+    // API. Та же логика — для id в data-room и лимитов в value/data-baseline
+    // полей правки ниже: это атрибуты, а не текст, и произвольная строка
+    // там способна разорвать разметку, а не просто остаться некрасивой.
+    return `<div class="card">
+      <h2>${dot(!r.disabled, false)}${esc(r.company)}</h2>
+      <div class="row"><span>Машин</span><b>${limit(r.devices, r.deviceLimit)}</b></div>
+      <div class="row"><span>Сотрудников</span><b>${limit(r.people, r.userLimit)}</b></div>
+      <div class="row"><span>Оплачено</span><b class="${срок.tone}">${esc(срок.text)}</b></div>
+      <div class="row"><span>Заходили</span><b>${esc(when(r.lastSeen))}</b></div>
+      ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
+      <div class="edit">
+        <div class="pair">
+          <input data-room="${Number(r.id)}" data-field="deviceLimit" type="number" placeholder="без предела"
+            value="${limitField(r.deviceLimit)}" data-baseline="${limitField(r.deviceLimit)}" title="Предел машин">
+          <input data-room="${Number(r.id)}" data-field="userLimit" type="number" placeholder="без предела"
+            value="${limitField(r.userLimit)}" data-baseline="${limitField(r.userLimit)}" title="Предел сотрудников">
         </div>
-      </div>`
-    }).join('')}${roomForm()}</div>`
-    document.getElementById('f-go').onclick = submitRoom
-  } catch (e) {
-    box.innerHTML = `<p class="note">${FETCH_FAILED_NOTE}</p>`
-  }
+        <input data-room="${Number(r.id)}" data-field="expiresAt" type="date" title="Оплачено до"
+          value="${dateValue}" data-baseline="${dateValue}" ${forever ? 'disabled' : ''}>
+        <label class="forever">
+          <input data-room="${Number(r.id)}" data-field="forever" type="checkbox"
+            data-baseline="${forever}" ${forever ? 'checked' : ''}
+            onchange="toggleForever(${Number(r.id)})">
+          Без срока
+        </label>
+        <div class="row-actions">
+          <button onclick="submitEdit(${Number(r.id)})">Сохранить</button>
+          <button class="switch" onclick="switchRoom(${Number(r.id)}, ${r.disabled ? 'true' : 'false'})">
+            ${r.disabled ? 'Включить' : 'Выключить'}</button>
+        </div>
+        <p id="e-say-${Number(r.id)}" class="${switchError ? 'bad' : ''}">${esc(switchError)}</p>
+      </div>
+    </div>`
+  }).join('')}${roomForm()}</div>`
+  document.getElementById('f-go').onclick = submitRoom
 }
 
 function refresh() { drawProjects(); drawRooms() }

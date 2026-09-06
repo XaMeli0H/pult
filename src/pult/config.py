@@ -50,6 +50,8 @@ class Settings:
 
 def _typed_service(item: dict) -> Service:
     service = Service(**item)
+    if not isinstance(service.name, str):
+        raise TypeError(f"Поле name в [[services]] должно быть строкой, а не {type(service.name).__name__}.")
     if not isinstance(service.label, str):
         # launchctl list ждёт строку: label = 777 в pult.toml (TOML это
         # допускает, dataclass типы не проверяет) доходит числом до
@@ -126,5 +128,12 @@ def load(path: str | Path = "pult.toml") -> Settings:
         # KeyError — нет поля в [telematic]; TypeError — неверный тип;
         # ValueError — неверное значение. На любой ошибке показываем умолчания
         # и описание проблемы, чтобы хозяин понял, что настройка не применилась.
-        problem = f"Настройка {file} не прочитана: {type(e).__name__}. Работаю на умолчаниях."
+        # {e} — не только имя класса: _typed_service/_typed_site уже пишут в
+        # текст исключения, какое именно поле в какой таблице виновато
+        # («Поле label в [[services]] должно быть строкой»), и без {e} эта
+        # фраза терялась — хозяин видел голое «TypeError» без единой
+        # зацепки, в какой из строк pult.toml искать причину. rstrip(".") —
+        # чтобы не удвоить точку у сообщений, которые её уже сами ставят.
+        detail = str(e).rstrip(".")
+        problem = f"Настройка {file} не прочитана: {type(e).__name__}: {detail}. Работаю на умолчаниях."
         return Settings(problem=problem)

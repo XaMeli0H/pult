@@ -483,3 +483,37 @@ def test_свой_host_проходит():
         answer = client.get("/api/projects", headers={"Host": host})
 
         assert answer.status_code == 200, f"host={host!r}"
+
+
+def test_host_регистронезависим():
+    """LOCALHOST — тот же адрес, что и localhost: DNS и браузеры не
+    различают регистр в имени хоста, а прежняя проверка (точное вхождение
+    в кортеж из нижнего регистра) отказала бы легитимному запросу."""
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    answer = client.get("/api/projects", headers={"Host": "LOCALHOST"})
+
+    assert answer.status_code == 200
+
+
+def test_host_с_мусором_после_ipv6_скобки_отклоняется():
+    """[::1]evil.test — не валидный Host (после "]" может быть только
+    ":порт" или ничего), но прежний разбор ("взять всё до первой ']' и
+    приклеить ']'") давал ровно "[::1]" — легитимный адрес — и пропускал
+    его, хотя по факту это чужое имя, притворяющееся петлёй.
+    """
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    answer = client.get("/api/projects", headers={"Host": "[::1]evil.test"})
+
+    assert answer.status_code == 400
+
+
+def test_чужой_host_отклоняется_на_любом_маршруте():
+    """Guard — про весь пульт, не только про /api/projects: страница и
+    статика идут за тем же Host, что и API, и должны отказывать так же."""
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    for path in ("/", "/static/app.js"):
+        answer = client.get(path, headers={"Host": "pult.attacker.test"})
+        assert answer.status_code == 400, f"path={path!r}"

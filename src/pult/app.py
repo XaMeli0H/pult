@@ -27,9 +27,25 @@ _ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 
 def _host_allowed(header: str | None) -> bool:
-    host = header or ""
-    # IPv6-адрес в скобках: порт после "]:" — резать по первому ":" нельзя.
-    host = host.split("]")[0] + "]" if host.startswith("[") else host.split(":")[0]
+    # DNS и браузеры не различают регистр в имени хоста — сравнение без
+    # .lower() отказало бы легитимному "LOCALHOST" тем же кодом, что и
+    # чужому домену, и спрятало бы разницу между «не тот хост» и «просто
+    # другой регистр».
+    host = (header or "").strip().lower()
+    if host.startswith("["):
+        # IPv6 в скобках: после "]" допустим только ":порт" или ничего.
+        # Старый разбор ("взять всё до первой ']' и приклеить ']'") давал
+        # тот же "[::1]" и для "[::1]evil.test" — валидного адреса, за
+        # которым тянется чужое имя, а не порт.
+        end = host.find("]")
+        if end == -1:
+            return False
+        rest = host[end + 1:]
+        if rest and not rest.startswith(":"):
+            return False
+        host = host[: end + 1]
+    else:
+        host = host.split(":")[0]
     return host in _ALLOWED_HOSTS
 
 

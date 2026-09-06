@@ -197,6 +197,29 @@ def test_нестроковый_label_в_services_не_роняет_пульт(t
     assert settings.services == []
     assert settings.problem != ""
     assert str(path) in settings.problem
+    # Не просто "TypeError" — хозяин должен увидеть, какое именно поле в
+    # какой таблице виновато. Проверяем точную фразу с "[[services]]", а
+    # не голое "in settings.problem": сам tmp_path здесь получает имя от
+    # имени теста и однажды уже случайно содержал слово "services" —
+    # такая проверка проходила бы и без единого исправления в коде.
+    assert "Поле label в [[services]] должно быть строкой" in settings.problem
+
+
+def test_нестроковый_name_в_services_не_роняет_пульт(tmp_path):
+    """У Site.name такая проверка уже была, у Service.name — нет: тот же
+    класс дефекта у соседнего поля той же формы, просто name пока никуда
+    не передаётся в вызов, который бы упал, — но остальные поля таблицы
+    проверяются, а name — та же дыра по типу, что и было у label.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text('[[services]]\nname = 777\nlabel = "com.ruslan.finance-bot"\n', encoding="utf-8")
+
+    settings = config.load(path)
+
+    assert settings.services == []
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+    assert "Поле name в [[services]] должно быть строкой" in settings.problem
 
 
 def test_нестроковый_name_в_sites_не_роняет_пульт(tmp_path):
@@ -209,6 +232,7 @@ def test_нестроковый_name_в_sites_не_роняет_пульт(tmp_p
     assert settings.sites == []
     assert settings.problem != ""
     assert str(path) in settings.problem
+    assert "Поле name в [[sites]] должно быть строкой" in settings.problem
 
 
 def test_нестроковый_url_в_sites_не_роняет_пульт(tmp_path):
@@ -223,6 +247,7 @@ def test_нестроковый_url_в_sites_не_роняет_пульт(tmp_pa
     assert settings.sites == []
     assert settings.problem != ""
     assert str(path) in settings.problem
+    assert "Поле url в [[sites]] должно быть строкой" in settings.problem
 
 
 def test_токен_не_видно_в_repr():
