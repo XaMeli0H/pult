@@ -61,3 +61,35 @@ def test_проблема_настройки_видна_в_note(monkeypatch):
     body = client.get("/api/projects").json()
 
     assert problem in body["note"]
+
+
+def test_обе_причины_видны_сразу(monkeypatch):
+    """Docker молчит И настройка не прочиталась — обе причины должны остаться
+    в note одновременно: «рядом, а не вместо» — так это было задумано.
+    """
+    monkeypatch.setattr("pult.app.containers.read", lambda: [])
+    problem = "Настройка pult.toml не прочитана: TOMLDecodeError. Работаю на умолчаниях."
+    client = TestClient(create_app(Settings(problem=problem)))
+
+    body = client.get("/api/projects").json()
+
+    assert "Docker" in body["note"]
+    assert problem in body["note"]
+
+
+def test_workdir_отдаётся_как_есть_без_экранирования(monkeypatch):
+    """API — это данные, а не разметка: экранирование под HTML — забота
+    браузера (app.js), а не сервера. Если сервер сам начнёт экранировать,
+    браузер заэкранирует уже заэкранированное, и путь на экране испортится.
+    """
+    monkeypatch.setattr(
+        "pult.app.containers.read",
+        lambda: [
+            Container("x-1", "x", "/tmp/<script>alert(1)</script>", "running", "", "1m", []),
+        ],
+    )
+    client = TestClient(create_app(Settings()))
+
+    body = client.get("/api/projects").json()
+
+    assert body["projects"][0]["workdir"] == "/tmp/<script>alert(1)</script>"
