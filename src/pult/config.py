@@ -48,6 +48,30 @@ class Settings:
     problem: str = ""
 
 
+def _typed_service(item: dict) -> Service:
+    service = Service(**item)
+    if not isinstance(service.label, str):
+        # launchctl list ждёт строку: label = 777 в pult.toml (TOML это
+        # допускает, dataclass типы не проверяет) доходит числом до
+        # subprocess.run(["launchctl", "list", 777]), который кидает
+        # TypeError — check_service её не ловит (ловит только
+        # OSError/SubprocessError) — необработанный 500 на /api/projects.
+        raise TypeError(f"Поле label в [[services]] должно быть строкой, а не {type(service.label).__name__}.")
+    return service
+
+
+def _typed_site(item: dict) -> Site:
+    site = Site(**item)
+    if not isinstance(site.name, str):
+        raise TypeError(f"Поле name в [[sites]] должно быть строкой, а не {type(site.name).__name__}.")
+    if not isinstance(site.url, str):
+        # httpx.InvalidURL — не подкласс httpx.HTTPError: url = 777 дошёл бы
+        # сюда числом и уронил check_site необработанным исключением на
+        # каждый запрос /api/projects.
+        raise TypeError(f"Поле url в [[sites]] должно быть строкой, а не {type(site.url).__name__}.")
+    return site
+
+
 def load(path: str | Path = "pult.toml") -> Settings:
     """Читает настройку. Нет файла — пульт всё равно показывает Docker.
 
@@ -92,8 +116,8 @@ def load(path: str | Path = "pult.toml") -> Settings:
         return Settings(
             port=int(raw.get("port", DEFAULT_PORT)),
             titles=dict(raw.get("titles", {})),
-            services=[Service(**item) for item in raw.get("services", [])],
-            sites=[Site(**item) for item in raw.get("sites", [])],
+            services=[_typed_service(item) for item in raw.get("services", [])],
+            sites=[_typed_site(item) for item in raw.get("sites", [])],
             telematic=telematic,
             problem=problem,
         )

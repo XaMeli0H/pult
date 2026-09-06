@@ -183,6 +183,48 @@ def test_нестроковый_url_telematic_не_роняет_пульт(tmp_p
     assert "url" in settings.problem
 
 
+def test_нестроковый_label_в_services_не_роняет_пульт(tmp_path):
+    """label = 777 (число, а не строка) — TOML это допускает, dataclass типы
+    не проверяет. subprocess.run(["launchctl", "list", 777]) кидает
+    TypeError, которую check_service не ловит (ловит только
+    OSError/SubprocessError) — необработанный 500 на /api/projects.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text('[[services]]\nname = "finance-bot"\nlabel = 777\n', encoding="utf-8")
+
+    settings = config.load(path)
+
+    assert settings.services == []
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+
+
+def test_нестроковый_name_в_sites_не_роняет_пульт(tmp_path):
+    """name = 777 — тот же класс дефекта, для полей [[sites]]."""
+    path = tmp_path / "pult.toml"
+    path.write_text('[[sites]]\nname = 777\nurl = "https://k.test"\n', encoding="utf-8")
+
+    settings = config.load(path)
+
+    assert settings.sites == []
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+
+
+def test_нестроковый_url_в_sites_не_роняет_пульт(tmp_path):
+    """url = 777 — httpx.InvalidURL не подкласс httpx.HTTPError, check_site
+    его не ловит: необработанный 500 на /api/projects без этой проверки.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text('[[sites]]\nname = "KEPwise"\nurl = 777\n', encoding="utf-8")
+
+    settings = config.load(path)
+
+    assert settings.sites == []
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+
+
 def test_токен_не_видно_в_repr():
     """Токен в TelematicLink помечен repr=False и не видно в repr."""
     link = config.TelematicLink(url="http://127.0.0.1:8090", token="секрет")
