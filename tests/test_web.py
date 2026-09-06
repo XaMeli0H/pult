@@ -108,3 +108,41 @@ def test_formTouched_замечает_недописанное():
     """
     assert _run_form_touched(["Ромашка", "", "", ""]) is True
     assert _run_form_touched(["", "", "", "2026-10-06"]) is True
+
+
+def _fields_dirty_source() -> str:
+    """Достаёт fieldsDirty() — guard для формы правки уже существующей
+    комнаты. В отличие от формы создания (formTouched: пусто/не пусто),
+    поля правки всегда предзаполнены текущими лимитами и датой — «не
+    пусто» там означает «отрисовано», а не «хозяин печатает». Поэтому
+    признак другой: текущее значение разошлось с тем, с которым поле
+    отрисовали (data-baseline).
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const fieldsDirty = .*", text)
+    assert match, "fieldsDirty() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_fields_dirty(pairs: list) -> bool:
+    result = subprocess.run(
+        ["node", "-e", f"{_fields_dirty_source()}\nprocess.stdout.write(String(fieldsDirty({json.dumps(pairs)})))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout == "true"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_fieldsDirty_свежая_отрисовка_не_считается_правкой():
+    """Сразу после перерисовки текущее значение каждого поля равно тому,
+    с которым его отрисовали, — иначе периодический refresh() решил бы,
+    что карточку правят, ещё до того, как хозяин к ней притронулся."""
+    assert _run_fields_dirty([["2", "2"], ["1", "1"], ["2026-10-06", "2026-10-06"]]) is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_fieldsDirty_замечает_изменённое_поле():
+    """Хоть одно поле разошлось с исходным значением — карточку правят, и
+    периодический refresh() не должен её стирать."""
+    assert _run_fields_dirty([["3", "2"], ["1", "1"], ["2026-10-06", "2026-10-06"]]) is True
+    assert _run_fields_dirty([["2", "2"], ["1", "1"], ["", "2026-10-06"]]) is True

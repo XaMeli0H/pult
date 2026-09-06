@@ -69,5 +69,12 @@ class Client:
         """
         return await self._send("POST", "/api/host/rooms", payload)
 
+    async def edit_room(self, room_id: int, payload: dict) -> tuple[int, Any]:
+        """Меняет срок и лимиты уже существующей комнаты. Отказ (409) —
+        например, нулевой предел сотрудников — такой же обычный исход, как
+        и при создании, и доносится тем же путём через _send().
+        """
+        return await self._send("PUT", f"/api/host/rooms/{room_id}", payload)
+
     async def set_enabled(self, room_id: int, on: bool) -> tuple[int, Any]:
         return await self._send("POST", f"/api/host/rooms/{room_id}/{'enable' if on else 'disable'}")

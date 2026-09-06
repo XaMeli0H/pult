@@ -356,3 +356,80 @@ def test_создание_комнаты_telematic_настроен_но_нед�
 
     assert answer.status_code == 502
     assert "не отвечает" in answer.json()["detail"]
+
+
+def test_правка_комнаты_передаётся_как_есть(monkeypatch):
+    """Монопатченный Client — как у создания: проверяет, что маршрут не
+    искажает тело по пути к client.edit_room."""
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, link): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *e): return None
+        async def edit_room(self, room_id, payload):
+            sent["room_id"] = room_id
+            sent.update(payload)
+            return 200, {"ok": True}
+
+    monkeypatch.setattr("pult.app.Client", FakeClient)
+    settings = Settings(telematic=TelematicLink(url="http://x", token="t"))
+    client = TestClient(create_app(settings))
+
+    answer = client.put("/api/rooms/5", json={"deviceLimit": 4, "userLimit": 2})
+
+    assert answer.status_code == 200
+    assert sent == {"room_id": 5, "deviceLimit": 4, "userLimit": 2}
+
+
+def test_маршрут_правки_комнаты_доносит_тело_до_telematic(monkeypatch):
+    """Тот же класс проверки, что и для создания и переключения (см.
+    _подставить_транспорт): настоящий Client, настоящая маршрутизация,
+    подменена только сеть — иначе баг вида «422 на любое тело» остался бы
+    незамеченным."""
+    получено = {}
+    пути = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        пути.append((request.method, request.url.path))
+        получено.update(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    _подставить_транспорт(monkeypatch, handler)
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.put("/api/rooms/5", json={"deviceLimit": 4, "userLimit": 2, "expiresAt": "2026-11-01T00:00:00Z"})
+
+    assert answer.status_code == 200
+    assert answer.json() == {"ok": True}
+    assert пути == [("PUT", "/api/host/rooms/5")]
+    assert получено == {"deviceLimit": 4, "userLimit": 2, "expiresAt": "2026-11-01T00:00:00Z"}
+
+
+def test_маршрут_правки_комнаты_доносит_отказ_словами(monkeypatch):
+    """409 от Telematic (например, «Комната обязана уметь заводить
+    сотрудников») должен дойти до ответа дословно — та же логика, что и у
+    создания."""
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": "Комната обязана уметь заводить сотрудников."})
+
+    _подставить_транспорт(monkeypatch, refuse)
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.put("/api/rooms/5", json={"deviceLimit": 1, "userLimit": 0})
+
+    assert answer.status_code == 409
+    assert "сотрудников" in answer.json()["detail"]
+
+
+def test_правка_комнаты_без_настройки_telematic():
+    """Тот же 503 словами, что и у создания и переключения — согласованность
+    поведения всех трёх «пишущих» маршрутов."""
+    client = TestClient(create_app(Settings()))
+
+    answer = client.put("/api/rooms/5", json={"deviceLimit": 2, "userLimit": 1})
+
+    assert answer.status_code == 503
+    assert "не настроен" in answer.json()["detail"]

@@ -92,6 +92,15 @@ def create_app(settings: Settings) -> FastAPI:
             code, body = await client.create_room(payload)
         return JSONResponse(status_code=code or 502, content=body)
 
+    @app.put("/api/rooms/{room_id}")
+    async def edit_room(room_id: int, payload: dict = Body(...)) -> JSONResponse:
+        # Срок и лимиты уже существующей комнаты — то же правило, что и у
+        # создания: пульт доносит тело и код ответа, решение «получилось
+        # или нет» (например, нулевой предел сотрудников) — за Telematic.
+        async with Client(_link()) as client:
+            code, body = await client.edit_room(room_id, payload)
+        return JSONResponse(status_code=code or 502, content=body)
+
     @app.post("/api/rooms/{room_id}/{action}")
     async def switch_room(room_id: int, action: str) -> JSONResponse:
         if action not in {"enable", "disable"}:

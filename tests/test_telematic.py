@@ -102,3 +102,25 @@ async def test_создание_и_переключение_при_недост�
         code, body = await client.set_enabled(5, False)
         assert code == 0
         assert "не отвечает" in body["detail"]
+
+
+async def test_правка_комнаты_отправляет_put_и_доносит_отказ_словами():
+    """Смена срока и лимитов — тот же принцип, что и создание: отказ (409)
+    с человеческой причиной (например, «Комната обязана уметь заводить
+    сотрудников») — обычный исход, который нужно донести как есть, а не
+    проглотить.
+    """
+    seen = {}
+
+    def refuse(request):
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        return httpx.Response(409, json={"detail": "Комната обязана уметь заводить сотрудников."})
+
+    link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
+    async with Client(link, transport=httpx.MockTransport(refuse)) as client:
+        code, body = await client.edit_room(5, {"deviceLimit": 2, "userLimit": 0})
+
+    assert code == 409
+    assert "сотрудников" in body["detail"]
+    assert seen == {"method": "PUT", "path": "/api/host/rooms/5"}

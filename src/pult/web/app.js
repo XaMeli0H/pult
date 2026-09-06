@@ -67,6 +67,33 @@ const ROOM_FORM_TEXT_FIELDS = ['f-company', 'f-contact', 'f-password', 'f-expire
 const roomFormBusy = () =>
   formTouched(ROOM_FORM_TEXT_FIELDS.map((id) => document.getElementById(id)?.value))
 
+// Та же защита от таймера, что и formTouched, но для формы правки уже
+// существующей комнаты: там поля не пустые по умолчанию (в них всегда
+// стоят текущие лимиты и дата), поэтому «пусто ли» ничего не говорит о
+// том, тронул ли их хозяин. Признак — расхождение с тем значением,
+// с которым поле отрисовали (data-baseline, см. editFieldsBusy).
+const fieldsDirty = (pairs) => pairs.some(([current, baseline]) => current !== baseline)
+
+// Каждое поле правки несёт свой исходный слепок в data-baseline — общий
+// guard проверяет все карточки разом, не по одной.
+const editFieldsBusy = () =>
+  fieldsDirty(
+    [...document.querySelectorAll('[data-baseline]')].map((el) => [
+      el.type === 'checkbox' ? String(el.checked) : el.value,
+      el.dataset.baseline,
+    ]),
+  )
+
+// Как left()/when(): дата из ответа API не гарантированно валидна, а
+// toISOString() на невалидной дате не даёт NaN, как арифметика выше, а
+// бросает исключение — без этой защиты один плохой expiresAt уронил бы
+// отрисовку всего экрана «Компании», а не одну карточку.
+const dateOnly = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)
+}
+
 function roomForm() {
   return `<div class="card">
     <h2>Завести компанию</h2>
@@ -117,8 +144,54 @@ async function switchRoom(id, on) {
   refresh()
 }
 
+// «Без срока» отключает поле даты, чтобы не держать на экране два
+// противоречащих друг другу способа задать срок одновременно.
+function toggleForever(id) {
+  const forever = document.querySelector(`[data-room="${id}"][data-field="forever"]`)
+  const expires = document.querySelector(`[data-room="${id}"][data-field="expiresAt"]`)
+  expires.disabled = forever.checked
+}
+
+async function submitEdit(id) {
+  const say = document.getElementById(`e-say-${id}`)
+  const field = (name) => document.querySelector(`[data-room="${id}"][data-field="${name}"]`)
+  const forever = field('forever').checked
+  const date = field('expiresAt').value
+  const payload = {
+    deviceLimit: Number(field('deviceLimit').value),
+    userLimit: Number(field('userLimit').value),
+  }
+  // clearExpiry — отдельный флаг у Telematic, потому что JSON null нельзя
+  // отличить от «поле не пришло»: без него никак не сказать «сними срок»,
+  // а не «оставь как было». Дата шлётся, только если «без срока» не
+  // отмечено и хозяин её не стёр вручную — иначе _KEEP на стороне
+  // Telematic просто оставит прежнее значение, и это осознанный выбор:
+  // единственный явный способ снять срок — сам чекбокс.
+  if (forever) payload.clearExpiry = true
+  else if (date) payload.expiresAt = new Date(date).toISOString()
+
+  const answer = await fetch(`/api/rooms/${id}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const body = await answer.json()
+  if (answer.ok) {
+    say.textContent = ''
+    // "Отпускаем" baseline на только что сохранённые значения — иначе
+    // editFieldsBusy() увидел бы карточку по-прежнему «в правке» и
+    // следующий refresh() не подтянул бы свежие данные с сервера.
+    document.querySelectorAll(`[data-room="${id}"]`).forEach((el) => {
+      el.dataset.baseline = el.type === 'checkbox' ? String(el.checked) : el.value
+    })
+    refresh()
+  } else {
+    say.className = 'bad'
+    say.textContent = body.detail || 'Не получилось.'
+  }
+}
+
 async function drawRooms() {
-  if (roomFormBusy()) return
+  if (roomFormBusy() || editFieldsBusy()) return
   const data = await (await fetch('/api/rooms')).json()
   const box = document.getElementById('rooms')
   if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
@@ -128,12 +201,16 @@ async function drawRooms() {
       последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
   box.innerHTML = head + `<div class="grid">${data.rooms.map((r) => {
     const срок = left(r.expiresAt)
+    const forever = !r.expiresAt
+    const dateValue = dateOnly(r.expiresAt)
     // r.id и r.disabled летят внутрь атрибута onclick — не в текст, а в
     // разметку с исполняемым JS. esc() экранирует под HTML-текст, но не
     // спасает от разрыва атрибута произвольной строкой. Number(...) и
     // жёсткий выбор 'true'/'false' гарантируют, что в атрибуте окажется
     // либо число, либо один из двух буквальных токенов — что бы ни прислал
-    // API.
+    // API. Та же логика — для id в data-room и лимитов в value/data-baseline
+    // полей правки ниже: это атрибуты, а не текст, и произвольная строка
+    // там способна разорвать разметку, а не просто остаться некрасивой.
     return `<div class="card">
       <h2>${dot(!r.disabled, false)}${esc(r.company)}</h2>
       <div class="row"><span>Машин</span><b>${limit(r.devices, r.deviceLimit)}</b></div>
@@ -141,8 +218,28 @@ async function drawRooms() {
       <div class="row"><span>Оплачено</span><b class="${срок.tone}">${esc(срок.text)}</b></div>
       <div class="row"><span>Заходили</span><b>${esc(when(r.lastSeen))}</b></div>
       ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
-      <button class="switch" onclick="switchRoom(${Number(r.id)}, ${r.disabled ? 'true' : 'false'})">
-        ${r.disabled ? 'Включить' : 'Выключить'}</button>
+      <div class="edit">
+        <div class="pair">
+          <input data-room="${Number(r.id)}" data-field="deviceLimit" type="number"
+            value="${Number(r.deviceLimit)}" data-baseline="${Number(r.deviceLimit)}" title="Предел машин">
+          <input data-room="${Number(r.id)}" data-field="userLimit" type="number"
+            value="${Number(r.userLimit)}" data-baseline="${Number(r.userLimit)}" title="Предел сотрудников">
+        </div>
+        <input data-room="${Number(r.id)}" data-field="expiresAt" type="date" title="Оплачено до"
+          value="${dateValue}" data-baseline="${dateValue}" ${forever ? 'disabled' : ''}>
+        <label class="forever">
+          <input data-room="${Number(r.id)}" data-field="forever" type="checkbox"
+            data-baseline="${forever}" ${forever ? 'checked' : ''}
+            onchange="toggleForever(${Number(r.id)})">
+          Без срока
+        </label>
+        <div class="row-actions">
+          <button onclick="submitEdit(${Number(r.id)})">Сохранить</button>
+          <button class="switch" onclick="switchRoom(${Number(r.id)}, ${r.disabled ? 'true' : 'false'})">
+            ${r.disabled ? 'Включить' : 'Выключить'}</button>
+        </div>
+        <p id="e-say-${Number(r.id)}"></p>
+      </div>
     </div>`
   }).join('')}${roomForm()}</div>`
   document.getElementById('f-go').onclick = submitRoom
