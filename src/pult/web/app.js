@@ -36,5 +36,40 @@ async function drawProjects() {
     + `<div class="grid">${[...cards, ...extras].join('')}</div>`
 }
 
-drawProjects()
-setInterval(drawProjects, 15000)
+const day = 86400000
+// Хозяина интересует «сколько ещё осталось», а не дата сама по себе —
+// «осталось 86 дней» отвечает на вопрос сразу, ISO-строка не отвечает.
+const left = (iso) => {
+  if (!iso) return { text: 'бессрочно', tone: '' }
+  const days = Math.round((new Date(iso) - Date.now()) / day)
+  if (days < 0) return { text: `истёк ${-days} дн. назад`, tone: 'bad' }
+  if (days <= 14) return { text: `${days} дн.`, tone: 'warn' }
+  return { text: `${days} дн.`, tone: '' }
+}
+const when = (iso) => (iso ? new Date(iso).toLocaleString('ru') : 'ни разу')
+const limit = (used, cap) => (cap === -1 ? `${used}` : `${used} из ${cap}`)
+
+async function drawRooms() {
+  const data = await (await fetch('/api/rooms')).json()
+  const box = document.getElementById('rooms')
+  if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
+  const p = data.passport
+  const head = p ? `<p class="note" style="color:var(--dim)">
+      Telematic ${esc(p.version)} · машин ${p.devices}, на связи ${p.online} ·
+      последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
+  box.innerHTML = head + `<div class="grid">${data.rooms.map((r) => {
+    const срок = left(r.expiresAt)
+    return `<div class="card">
+      <h2>${dot(!r.disabled, false)}${esc(r.company)}</h2>
+      <div class="row"><span>Машин</span><b>${limit(r.devices, r.deviceLimit)}</b></div>
+      <div class="row"><span>Сотрудников</span><b>${limit(r.people, r.userLimit)}</b></div>
+      <div class="row"><span>Оплачено</span><b class="${срок.tone}">${esc(срок.text)}</b></div>
+      <div class="row"><span>Заходили</span><b>${esc(when(r.lastSeen))}</b></div>
+      ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
+    </div>`
+  }).join('')}</div>`
+}
+
+function refresh() { drawProjects(); drawRooms() }
+refresh()
+setInterval(refresh, 15000)

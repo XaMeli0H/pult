@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import containers, outside
 from .config import Settings
+from .telematic import Client
 
 WEB = Path(__file__).parent / "web"
 
@@ -59,6 +60,17 @@ def create_app(settings: Settings) -> FastAPI:
             "sites": list(sites),
             "note": " ".join(notes),
         }
+
+    @app.get("/api/rooms")
+    async def rooms() -> dict:
+        if settings.telematic is None:
+            return {"rooms": None, "note": "Telematic не настроен в pult.toml."}
+        async with Client(settings.telematic) as client:
+            found = await client.rooms()
+            passport = await client.passport()
+        if found is None:
+            return {"rooms": None, "note": "Telematic не отвечает — он погашен или не настроен токен."}
+        return {"rooms": found, "passport": passport, "note": ""}
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
 

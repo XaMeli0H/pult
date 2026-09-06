@@ -1,8 +1,33 @@
 from fastapi.testclient import TestClient
 
 from pult.app import create_app
-from pult.config import Settings
+from pult.config import Settings, TelematicLink
 from pult.containers import Container
+
+
+def _fake_client(rooms=None, passport=None):
+    """Заглушка pult.telematic.Client для проверки маршрута без сети.
+
+    Ровно так же его подменит задача 12, поэтому форма подмены
+    (async context manager с rooms()/passport()) важна сама по себе.
+    """
+    class FakeClient:
+        def __init__(self, link):
+            self.link = link
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def rooms(self):
+            return rooms
+
+        async def passport(self):
+            return passport
+
+    return FakeClient
 
 
 def test_проекты_собираются_в_группы(monkeypatch):
@@ -93,3 +118,73 @@ def test_workdir_отдаётся_как_есть_без_экранирован�
     body = client.get("/api/projects").json()
 
     assert body["projects"][0]["workdir"] == "/tmp/<script>alert(1)</script>"
+
+
+def test_компании_без_настройки_telematic():
+    """[telematic] нет в pult.toml вовсе — обычное состояние, не ошибка."""
+    client = TestClient(create_app(Settings()))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"] is None
+    assert "не настроен" in body["note"]
+
+
+def test_компании_telematic_недоступен(monkeypatch):
+    """Прослойка настроена, но не отвечает (погашена/неверный токен) —
+    экран не падает, а объясняет словами, ничего не выдавая про токен.
+    """
+    monkeypatch.setattr("pult.app.Client", _fake_client(rooms=None, passport=None))
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"] is None
+    assert "не отвечает" in body["note"]
+
+
+def test_компании_читаются_с_паспортом(monkeypatch):
+    monkeypatch.setattr(
+        "pult.app.Client",
+        _fake_client(
+            rooms=[{"id": 2, "company": "Ромашка"}],
+            passport={"version": "5.1", "devices": 4, "online": 3},
+        ),
+    )
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"][0]["company"] == "Ромашка"
+    assert body["passport"]["online"] == 3
+    assert body["note"] == ""
+
+
+def test_ноль_компаний_не_ошибка(monkeypatch):
+    """Пустой список комнат — обычное состояние (компаний ещё не завели),
+    и его нельзя перепутать с недоступностью прослойки (там rooms is None).
+    """
+    monkeypatch.setattr(
+        "pult.app.Client",
+        _fake_client(rooms=[], passport={"version": "5.1", "devices": 0, "online": 0}),
+    )
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"] == []
+    assert body["note"] == ""
+
+
+def test_токен_не_попадает_в_ответ_компаний(monkeypatch):
+    """Токен не должен светиться ни в одном поле ответа, даже в ошибке."""
+    monkeypatch.setattr("pult.app.Client", _fake_client(rooms=None, passport=None))
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="сверхсекретный"))
+    client = TestClient(create_app(settings))
+
+    answer = client.get("/api/rooms")
+
+    assert "сверхсекретный" not in answer.text
