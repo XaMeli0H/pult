@@ -31,3 +31,35 @@ async def test_недоступная_прослойка_не_роняет_пу�
     link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
     async with Client(link, transport=httpx.MockTransport(refuse)) as client:
         assert await client.rooms() is None
+
+
+async def test_битое_тело_при_200_не_роняет_пульт():
+    """Telematic может ответить 200 с телом, которое не парсится как JSON —
+    жива, но испортила ответ. raise_for_status() это не ловит (код успешный),
+    а answer.json() бросает json.JSONDecodeError — подкласс ValueError, не
+    httpx.HTTPError. Без явного перехвата это прошло бы наружу как
+    необработанное исключение прямо в маршрут /api/rooms.
+    """
+    def handler(request):
+        return httpx.Response(200, content=b"not json {")
+
+    link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
+    async with Client(link, transport=httpx.MockTransport(handler)) as client:
+        assert await client.rooms() is None
+        assert await client.passport() is None
+
+
+async def test_паспорт_недоступен_а_комнаты_читаются():
+    """Обе ручки независимы: одна может ответить валидно, другая — сломанным
+    телом. Это обычное частичное нездоровье, и оно не должно прятать то,
+    что всё-таки прочиталось.
+    """
+    def handler(request):
+        if request.url.path == "/api/host/rooms":
+            return httpx.Response(200, json=[{"id": 2, "company": "Ромашка"}])
+        return httpx.Response(200, content=b"not json {")
+
+    link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
+    async with Client(link, transport=httpx.MockTransport(handler)) as client:
+        assert (await client.rooms())[0]["company"] == "Ромашка"
+        assert await client.passport() is None

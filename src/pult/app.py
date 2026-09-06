@@ -64,7 +64,12 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/rooms")
     async def rooms() -> dict:
         if settings.telematic is None:
-            return {"rooms": None, "note": "Telematic не настроен в pult.toml."}
+            # settings.problem уже содержит точную причину, если [telematic]
+            # был прочитан, но отклонён (например, токен не ascii) — иначе
+            # хозяин видел бы точный текст только на вкладке «Проекты», хотя
+            # стоит на «Компаниях».
+            note = settings.problem or "Telematic не настроен в pult.toml."
+            return {"rooms": None, "note": note}
         async with Client(settings.telematic) as client:
             found = await client.rooms()
             passport = await client.passport()

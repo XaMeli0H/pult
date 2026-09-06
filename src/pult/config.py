@@ -66,18 +66,21 @@ def load(path: str | Path = "pult.toml") -> Settings:
         problem = ""
         if link:
             token = link["token"]
-            if token.isascii():
-                telematic = TelematicLink(url=link["url"], token=token)
-            else:
-                # HTTP-заголовок — latin-1 по спецификации, а настоящий токен
-                # Telematic — hex-строка (openssl rand -hex 32 в её .env), то
-                # есть всегда ascii. Не-ascii здесь — вставлен не тот текст;
-                # без этой проверки пульт бы просто тихо не авторизовался на
-                # каждом запросе, а не сказал бы почему.
+            # HTTP-заголовок — latin-1 по спецификации, а настоящий токен
+            # Telematic — hex-строка (openssl rand -hex 32 в её .env), то
+            # есть строка и всегда ascii. `isinstance` проверяем первым и
+            # через `or` (короткое замыкание): token в pult.toml может
+            # оказаться числом (TOML это допускает), а у чисел нет
+            # .isascii() — без этой проверки AttributeError вылетел бы из
+            # load() наружу и не дал бы стартовать всему пульту, а не
+            # только экрану «Компании».
+            if not isinstance(token, str) or not token.isascii():
                 problem = (
-                    f"Токен [telematic] в {file} содержит не-ascii символы — "
+                    f"Токен [telematic] в {file} должен быть ascii-строкой — "
                     "нужен hex-код из API_HOST_TOKEN в .env Telematic."
                 )
+            else:
+                telematic = TelematicLink(url=link["url"], token=token)
 
         return Settings(
             port=int(raw.get("port", DEFAULT_PORT)),

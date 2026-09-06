@@ -140,6 +140,27 @@ token = "секрет"
     assert str(path) in settings.problem
 
 
+def test_нестроковый_токен_telematic_не_роняет_пульт(tmp_path):
+    """token = 12345 (число, а не строка) — у чисел нет .isascii(), и
+    наивная проверка `token.isascii()` уронила бы load() исключением
+    AttributeError ещё до того, как cli.py успеет вызвать uvicorn.run —
+    то есть погасила бы весь пульт, а не только экран «Компании». Итог
+    должен быть тем же, что и у нелатинского токена: settings.telematic
+    остаётся не настроенным, а problem объясняет почему.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text(
+        '[telematic]\nurl = "http://127.0.0.1:8090"\ntoken = 12345\n',
+        encoding="utf-8",
+    )
+
+    settings = config.load(path)
+
+    assert settings.telematic is None
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+
+
 def test_токен_не_видно_в_repr():
     """Токен в TelematicLink помечен repr=False и не видно в repr."""
     link = config.TelematicLink(url="http://127.0.0.1:8090", token="секрет")

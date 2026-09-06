@@ -34,7 +34,10 @@ class Client:
             answer = await self.client.get(path)
             answer.raise_for_status()
             return answer.json()
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ValueError):
+            # ValueError ловит json.JSONDecodeError: код ответа может быть
+            # успешным (200), а тело — не JSON. Это тоже нездоровье
+            # прослойки, а не наш баг, и должно гаситься так же тихо.
             return None
 
     async def passport(self) -> dict | None:

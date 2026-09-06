@@ -179,6 +179,42 @@ def test_ноль_компаний_не_ошибка(monkeypatch):
     assert body["note"] == ""
 
 
+def test_причина_отказа_telematic_видна_на_экране_компаний():
+    """config.load() кладёт точную причину (например, «токен не ascii») в
+    settings.problem, когда telematic отклонён при чтении pult.toml. Экран
+    «Компании» не должен подменять её общей фразой — точный текст иначе
+    виден только на вкладке «Проекты», а хозяин стоит именно на этой.
+    """
+    problem = (
+        "Токен [telematic] в pult.toml должен быть ascii-строкой — "
+        "нужен hex-код из API_HOST_TOKEN в .env Telematic."
+    )
+    client = TestClient(create_app(Settings(telematic=None, problem=problem)))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"] is None
+    assert body["note"] == problem
+
+
+def test_паспорт_недоступен_но_комнаты_видны(monkeypatch):
+    """passport() может отвалиться отдельно от rooms() (например, битое тело
+    ответа) — это не должно прятать сами комнаты, только шапку с версией.
+    """
+    monkeypatch.setattr(
+        "pult.app.Client",
+        _fake_client(rooms=[{"id": 2, "company": "Ромашка"}], passport=None),
+    )
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings))
+
+    body = client.get("/api/rooms").json()
+
+    assert body["rooms"][0]["company"] == "Ромашка"
+    assert body["passport"] is None
+    assert body["note"] == ""
+
+
 def test_токен_не_попадает_в_ответ_компаний(monkeypatch):
     """Токен не должен светиться ни в одном поле ответа, даже в ошибке."""
     monkeypatch.setattr("pult.app.Client", _fake_client(rooms=None, passport=None))

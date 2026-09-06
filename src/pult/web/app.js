@@ -47,7 +47,11 @@ const left = (iso) => {
   return { text: `${days} дн.`, tone: '' }
 }
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ru') : 'ни разу')
-const limit = (used, cap) => (cap === -1 ? `${used}` : `${used} из ${cap}`)
+// Number(...) — не только красота: used/cap приходят из ответа API, и
+// ничто не гарантирует, что это действительно числа, а не строка с чем
+// угодно внутри. Number() либо даёт настоящее число, либо NaN — оба
+// исхода безопасны для вставки в разметку.
+const limit = (used, cap) => (cap === -1 ? `${Number(used)}` : `${Number(used)} из ${Number(cap)}`)
 
 async function drawRooms() {
   const data = await (await fetch('/api/rooms')).json()
@@ -55,7 +59,7 @@ async function drawRooms() {
   if (!data.rooms) { box.innerHTML = `<p class="note">${esc(data.note)}</p>`; return }
   const p = data.passport
   const head = p ? `<p class="note" style="color:var(--dim)">
-      Telematic ${esc(p.version)} · машин ${p.devices}, на связи ${p.online} ·
+      Telematic ${esc(p.version)} · машин ${Number(p.devices)}, на связи ${Number(p.online)} ·
       последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
   box.innerHTML = head + `<div class="grid">${data.rooms.map((r) => {
     const срок = left(r.expiresAt)
