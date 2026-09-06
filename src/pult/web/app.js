@@ -53,6 +53,48 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString('ru') : 'ни разу
 // исхода безопасны для вставки в разметку.
 const limit = (used, cap) => (cap === -1 ? `${Number(used)}` : `${Number(used)} из ${Number(cap)}`)
 
+function roomForm() {
+  return `<div class="card">
+    <h2>Завести компанию</h2>
+    <input id="f-company" placeholder="Название компании">
+    <input id="f-contact" placeholder="Логин главного человека">
+    <input id="f-password" type="password" placeholder="Пароль, от 10 знаков">
+    <div class="pair">
+      <input id="f-devices" type="number" value="5" title="Предел машин">
+      <input id="f-people" type="number" value="3" title="Предел сотрудников">
+    </div>
+    <input id="f-expires" type="date" title="Оплачено до">
+    <button id="f-go">Завести</button>
+    <p id="f-say"></p>
+  </div>`
+}
+
+async function submitRoom() {
+  const say = document.getElementById('f-say')
+  const date = document.getElementById('f-expires').value
+  const answer = await fetch('/api/rooms', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      company: document.getElementById('f-company').value,
+      contact: document.getElementById('f-contact').value,
+      password: document.getElementById('f-password').value,
+      deviceLimit: Number(document.getElementById('f-devices').value),
+      userLimit: Number(document.getElementById('f-people').value),
+      expiresAt: date ? new Date(date).toISOString() : null,
+    }),
+  })
+  const body = await answer.json()
+  // textContent, не innerHTML: причину отказа (в т.ч. Telematic 409) вставляем
+  // как текст, а не разметку — своей эскейпинг-функции здесь и не нужно.
+  if (answer.ok) { say.textContent = ''; refresh() }
+  else { say.className = 'bad'; say.textContent = body.detail || 'Не получилось.' }
+}
+
+async function switchRoom(id, on) {
+  await fetch(`/api/rooms/${id}/${on ? 'enable' : 'disable'}`, { method: 'POST' })
+  refresh()
+}
+
 async function drawRooms() {
   const data = await (await fetch('/api/rooms')).json()
   const box = document.getElementById('rooms')
@@ -63,6 +105,12 @@ async function drawRooms() {
       последняя позиция ${esc(when(p.lastPositionAt))}</p>` : ''
   box.innerHTML = head + `<div class="grid">${data.rooms.map((r) => {
     const срок = left(r.expiresAt)
+    // r.id и r.disabled летят внутрь атрибута onclick — не в текст, а в
+    // разметку с исполняемым JS. esc() экранирует под HTML-текст, но не
+    // спасает от разрыва атрибута произвольной строкой. Number(...) и
+    // жёсткий выбор 'true'/'false' гарантируют, что в атрибуте окажется
+    // либо число, либо один из двух буквальных токенов — что бы ни прислал
+    // API.
     return `<div class="card">
       <h2>${dot(!r.disabled, false)}${esc(r.company)}</h2>
       <div class="row"><span>Машин</span><b>${limit(r.devices, r.deviceLimit)}</b></div>
@@ -70,8 +118,11 @@ async function drawRooms() {
       <div class="row"><span>Оплачено</span><b class="${срок.tone}">${esc(срок.text)}</b></div>
       <div class="row"><span>Заходили</span><b>${esc(when(r.lastSeen))}</b></div>
       ${r.canBlock ? '' : '<div class="row"><span class="bad">Команды блокировки не выданы</span></div>'}
+      <button class="switch" onclick="switchRoom(${Number(r.id)}, ${r.disabled ? 'true' : 'false'})">
+        ${r.disabled ? 'Включить' : 'Выключить'}</button>
     </div>`
-  }).join('')}</div>`
+  }).join('')}${roomForm()}</div>`
+  document.getElementById('f-go').onclick = submitRoom
 }
 
 function refresh() { drawProjects(); drawRooms() }

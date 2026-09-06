@@ -6,8 +6,8 @@ import asyncio
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import Body, FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import containers, outside
@@ -76,6 +76,29 @@ def create_app(settings: Settings) -> FastAPI:
         if found is None:
             return {"rooms": None, "note": "Telematic не отвечает — он погашен или не настроен токен."}
         return {"rooms": found, "passport": passport, "note": ""}
+
+    def _link():
+        if settings.telematic is None:
+            raise HTTPException(503, "Telematic не настроен в pult.toml.")
+        return settings.telematic
+
+    @app.post("/api/rooms")
+    async def add_room(payload: dict = Body(...)) -> JSONResponse:
+        # Создание — самая важная операция во всей системе: менеджер,
+        # лимиты, срок и команды блокировки заводятся на стороне Telematic
+        # атомарно. Пульт здесь только доносит тело запроса и код ответа —
+        # решение «получилось или нет» целиком за Telematic.
+        async with Client(_link()) as client:
+            code, body = await client.create_room(payload)
+        return JSONResponse(status_code=code or 502, content=body)
+
+    @app.post("/api/rooms/{room_id}/{action}")
+    async def switch_room(room_id: int, action: str) -> JSONResponse:
+        if action not in {"enable", "disable"}:
+            raise HTTPException(404, "Нет такого действия.")
+        async with Client(_link()) as client:
+            code, body = await client.set_enabled(room_id, action == "enable")
+        return JSONResponse(status_code=code or 502, content=body)
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
 

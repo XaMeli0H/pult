@@ -63,3 +63,42 @@ async def test_паспорт_недоступен_а_комнаты_читаю�
     async with Client(link, transport=httpx.MockTransport(handler)) as client:
         assert (await client.rooms())[0]["company"] == "Ромашка"
         assert await client.passport() is None
+
+
+async def test_отказ_прослойки_доходит_словами():
+    """Создание комнаты — не GET: молчаливое None здесь не годится, потому
+    что 409 от Telematic — это конкретная причина отказа (короткий пароль,
+    не выданы команды блокировки и т.п.), которую хозяин должен увидеть
+    словами, а не как «ничего не произошло».
+    """
+    def refuse(request):
+        return httpx.Response(409, json={"detail": "Комната заведена, но команды не выданы."})
+
+    # Токен здесь — TOKEN (ascii), не кириллица: не-ascii значение падает
+    # ещё на этапе Client(...) с UnicodeEncodeError в заголовке Authorization
+    # (см. комментарий к TOKEN выше), а этот тест проверяет совсем другое.
+    link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
+    async with Client(link, transport=httpx.MockTransport(refuse)) as client:
+        code, body = await client.create_room({"company": "Р"})
+
+    assert code == 409
+    assert "команды" in body["detail"]
+
+
+async def test_создание_и_переключение_при_недоступной_сети_не_роняют_пульт():
+    """_send() — не _get(): здесь молчаливого None быть не должно даже при
+    обрыве сети, потому что хозяин ждёт ответа на нажатую кнопку. Код 0 —
+    сигнал для app.py подставить свой 502, а текст объясняет причину словами.
+    """
+    def refuse(request):
+        raise httpx.ConnectError("некуда")
+
+    link = TelematicLink(url="http://127.0.0.1:8090", token=TOKEN)
+    async with Client(link, transport=httpx.MockTransport(refuse)) as client:
+        code, body = await client.create_room({"company": "Р"})
+        assert code == 0
+        assert "не отвечает" in body["detail"]
+
+        code, body = await client.set_enabled(5, False)
+        assert code == 0
+        assert "не отвечает" in body["detail"]

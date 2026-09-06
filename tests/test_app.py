@@ -1,8 +1,12 @@
+import json
+
+import httpx
 from fastapi.testclient import TestClient
 
 from pult.app import create_app
 from pult.config import Settings, TelematicLink
 from pult.containers import Container
+from pult.telematic import Client
 
 
 def _fake_client(rooms=None, passport=None):
@@ -224,3 +228,131 @@ def test_токен_не_попадает_в_ответ_компаний(monkeyp
     answer = client.get("/api/rooms")
 
     assert "сверхсекретный" not in answer.text
+
+
+def test_создание_комнаты_передаётся_как_есть(monkeypatch):
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, link): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *e): return None
+        async def create_room(self, payload):
+            sent.update(payload)
+            return 201, {"id": 42}
+
+    monkeypatch.setattr("pult.app.Client", FakeClient)
+    settings = Settings(telematic=TelematicLink(url="http://x", token="t"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post("/api/rooms", json={"company": "Ромашка", "contact": "r@t", "password": "длинныйпароль"})
+
+    assert answer.status_code == 201
+    assert sent["company"] == "Ромашка"
+
+
+def _подставить_транспорт(monkeypatch, handler):
+    """Подменяет не сам Client (как FakeClient выше), а его сетевой транспорт.
+
+    Соседний проект однажды выпустил ручку создания, которая отвечала 422 на
+    любое валидное тело, и это пережило два ревью, потому что каждый тест
+    дёргал функцию напрямую в обход HTTP. Тесты ниже идут через настоящий
+    TestClient и настоящий pult.telematic.Client (тот же класс, что видит
+    app.py), подменяя только последний шаг — сетевой вызов к Telematic — так
+    маршрутизация FastAPI, разбор тела и код Client исполняются по-честному.
+    """
+    настоящий_init = Client.__init__
+
+    def init_с_транспортом(self, link, *, transport=None):
+        настоящий_init(self, link, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(Client, "__init__", init_с_транспортом)
+
+
+def test_маршрут_создания_комнаты_доносит_тело_до_telematic(monkeypatch):
+    """Без прохода через настоящий HTTP-стек баг вида «422 на любое тело»
+    остался бы незамеченным — здесь тело реально сериализуется, реально
+    маршрутизируется FastAPI и реально долетает до (поддельного) Telematic.
+    """
+    получено = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        получено.update(json.loads(request.content))
+        return httpx.Response(201, json={"id": 7})
+
+    _подставить_транспорт(monkeypatch, handler)
+    # Токен здесь настоящий Client реально кладёт в заголовок Authorization,
+    # а HTTP-заголовки — latin-1: кириллица уронила бы конструктор Client
+    # ещё до маршрутизации и никак не проверила бы то, что проверяет тест.
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post(
+        "/api/rooms",
+        json={"company": "Ромашка", "contact": "r@t", "password": "длинныйпароль", "deviceLimit": 5, "userLimit": 3},
+    )
+
+    assert answer.status_code == 201
+    assert answer.json() == {"id": 7}
+    assert получено["company"] == "Ромашка"
+    assert получено["deviceLimit"] == 5
+
+
+def test_маршрут_переключения_комнаты_бьёт_в_нужный_адрес(monkeypatch):
+    """POST /api/rooms/{id}/enable|disable у брифа не имел ни одного теста
+    через HTTP вовсе — только это и покрывает такой пробел."""
+    пути = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        пути.append(request.url.path)
+        return httpx.Response(200, json={"id": 5, "disabled": True})
+
+    _подставить_транспорт(monkeypatch, handler)
+    # См. комментарий в предыдущем тесте: настоящему Client нужен ascii-токен.
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post("/api/rooms/5/disable")
+
+    assert answer.status_code == 200
+    assert answer.json() == {"id": 5, "disabled": True}
+    assert пути == ["/api/host/rooms/5/disable"]
+
+
+def test_маршрут_переключения_неизвестного_действия_отклоняется():
+    """action не из {enable, disable} — это опечатка в URL, а не команда
+    Telematic; маршрут должен отказать сам, не дожидаясь сети."""
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post("/api/rooms/5/delete")
+
+    assert answer.status_code == 404
+
+
+def test_создание_комнаты_без_настройки_telematic():
+    """[telematic] не настроен — маршрут должен отказать словами, а не
+    502/500 без объяснения; ровно то же правило, что и у GET /api/rooms."""
+    client = TestClient(create_app(Settings()))
+
+    answer = client.post("/api/rooms", json={"company": "Ромашка"})
+
+    assert answer.status_code == 503
+    assert "не настроен" in answer.json()["detail"]
+
+
+def test_создание_комнаты_telematic_настроен_но_недоступен(monkeypatch):
+    """[telematic] настроен, но сеть не отвечает (Telematic погашен) — это
+    отличается от «не настроен» (503 из _link()) и должно быть видно иначе:
+    502 и та же фраза, что и на экране чтения комнат."""
+    def refuse(request):
+        raise httpx.ConnectError("некуда")
+
+    _подставить_транспорт(monkeypatch, refuse)
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"))
+    client = TestClient(create_app(settings))
+
+    answer = client.post("/api/rooms", json={"company": "Ромашка"})
+
+    assert answer.status_code == 502
+    assert "не отвечает" in answer.json()["detail"]

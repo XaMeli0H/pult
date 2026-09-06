@@ -79,6 +79,13 @@ def load(path: str | Path = "pult.toml") -> Settings:
                     f"Токен [telematic] в {file} должен быть ascii-строкой — "
                     "нужен hex-код из API_HOST_TOKEN в .env Telematic."
                 )
+            elif not isinstance(link["url"], str):
+                # Тот же дефект, что и с токеном: url = 12345 в pult.toml
+                # (TOML это допускает) тихо проходит мимо dataclass — она не
+                # проверяет типы полей — и падает уже необработанным 500
+                # внутри httpx.AsyncClient(base_url=12345) на каждый запрос
+                # /api/rooms, вместо понятной причины здесь.
+                problem = f"Поле url в [telematic] в {file} должно быть строкой."
             else:
                 telematic = TelematicLink(url=link["url"], token=token)
 

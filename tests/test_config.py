@@ -161,6 +161,28 @@ def test_нестроковый_токен_telematic_не_роняет_пуль�
     assert str(path) in settings.problem
 
 
+def test_нестроковый_url_telematic_не_роняет_пульт(tmp_path):
+    """url = 12345 (число, а не строка) — TOML это допускает, а dataclass
+    типы полей не проверяет. Без явной проверки такое значение тихо доходит
+    до httpx.AsyncClient(base_url=12345) внутри Client и превращается в
+    необработанный 500 на каждый запрос /api/rooms вместо понятной причины
+    в pult.toml. Итог должен быть тем же, что и у нелатинского токена:
+    settings.telematic остаётся не настроенным, а problem объясняет почему.
+    """
+    path = tmp_path / "pult.toml"
+    path.write_text(
+        '[telematic]\nurl = 12345\ntoken = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"\n',
+        encoding="utf-8",
+    )
+
+    settings = config.load(path)
+
+    assert settings.telematic is None
+    assert settings.problem != ""
+    assert str(path) in settings.problem
+    assert "url" in settings.problem
+
+
 def test_токен_не_видно_в_repr():
     """Токен в TelematicLink помечен repr=False и не видно в repr."""
     link = config.TelematicLink(url="http://127.0.0.1:8090", token="секрет")
