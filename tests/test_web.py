@@ -202,6 +202,119 @@ def test_pauseMessage_называет_карточку_по_имени():
     assert "Ромашка" in _run_pause_message(False, "Ромашка")
 
 
+def _run_pause_message_many(form_busy: bool, dirty_companies: list[str]) -> str:
+    """Тот же pauseMessage(), но вторым параметром — список имён.
+
+    Отдельный запускатель, а не правка соседнего: одиночное имя строкой
+    (форма выше) остаётся законным вызовом — одна карточка в правке самый
+    частый случай, и оборачивать её в список незачем. Проверять нужно обе
+    формы, поэтому и запускателя два.
+    """
+    result = subprocess.run(
+        ["node", "-e",
+         f"{_pause_message_source()}\nprocess.stdout.write(pauseMessage({json.dumps(form_busy)}, {json.dumps(dirty_companies)}))"],
+        capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_называет_все_незаконченные_карточки():
+    """Названа была только первая: хозяин дописывал её, пауза не отпускала,
+    и объяснения этому на экране не было вовсе — ровно та же немота, ради
+    лечения которой сообщение о паузе и появилось. Перечисление через «и»
+    перед последним именем — на трёх карточках голые запятые читаются как
+    одно длинное имя, а не как список.
+    """
+    message = _run_pause_message_many(False, ["Ромашка", "Ландыш", "Пион"])
+
+    assert "«Ромашка», «Ландыш» и «Пион»" in message
+    assert "не закончены правки" in message
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_одна_карточка_остаётся_в_единственном_числе():
+    """Список из одного — не повод писать «не закончены правки «Ромашка»»:
+    сообщение читает человек, а не парсер."""
+    message = _run_pause_message_many(False, ["Ромашка"])
+
+    assert message == "Обновление на паузе: не закончена правка «Ромашка»."
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_pauseMessage_форма_и_карточки_названы_вместе():
+    """Форма и правки держат паузу одновременно — тот же дефект, что и с
+    двумя карточками: закрыв форму, хозяин не поймёт, почему пауза
+    продолжается, если о правке ему не сказали."""
+    message = _run_pause_message_many(True, ["Ромашка", "Ландыш"])
+
+    assert "Завести компанию" in message
+    assert "«Ромашка» и «Ландыш»" in message
+
+
+def _dirty_room_names_source() -> str:
+    """dirtyRoomNames() — та половина правки, что живёт в DOM: собирает
+    имена ВСЕХ карточек, которые сейчас держат паузу. Раньше drawRooms()
+    брала dirtyRoomIds()[0] и о второй карточке умалчивала.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const dirtyRoomNames = .*", text)
+    assert match, "dirtyRoomNames() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_dirty_room_names(fields: list[dict], names: dict) -> list:
+    """Свой минимальный document, как у switchRoom(): ровно один метод,
+    который читает dirtyRoomIds() — querySelectorAll по data-baseline.
+    """
+    script = (
+        f"const fields = {json.dumps(fields)}\n"
+        "global.document = { querySelectorAll: () => fields }\n"
+        f"let roomNames = {json.dumps(names)}\n"
+        f"{_fields_dirty_source()}\n"
+        f"{_dirty_room_ids_source()}\n"
+        f"{_dirty_room_names_source()}\n"
+        "process.stdout.write(JSON.stringify(dirtyRoomNames()))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=5,
+    )
+    return json.loads(result.stdout)
+
+
+def _dirty_room_ids_source() -> str:
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"function dirtyRoomIds\(\).*?\n\}", text, re.DOTALL)
+    assert match, "dirtyRoomIds() не найдена в app.js"
+    return match.group(0)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_dirtyRoomNames_называет_все_правящиеся_карточки():
+    """Две карточки в правке — обе обязаны попасть в сообщение о паузе:
+    иначе хозяин закроет названную и будет ждать, пока обновление оживёт
+    само, а оно не оживёт."""
+    поля = [
+        {"value": "9", "dataset": {"room": "1", "baseline": "5"}},
+        {"value": "3", "dataset": {"room": "2", "baseline": "3"}},
+        {"value": "7", "dataset": {"room": "3", "baseline": "4"}},
+    ]
+
+    имена = _run_dirty_room_names(поля, {"1": "Ромашка", "2": "Ландыш", "3": "Пион"})
+
+    assert имена == ["Ромашка", "Пион"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_dirtyRoomNames_безымянная_карточка_показывается_номером():
+    """roomNames заполняется только успешной отрисовкой — если её ещё не
+    было, назвать карточку нечем, кроме номера, но промолчать о ней нельзя.
+    """
+    поля = [{"value": "9", "dataset": {"room": "7", "baseline": "5"}}]
+
+    assert _run_dirty_room_names(поля, {}) == ["#7"]
+
+
 def _limit_field_source() -> str:
     """limitField() переводит -1 Traccar («без предела») в пустую строку —
     то же самое, что уже прячет limit() в строке над формой правки, только

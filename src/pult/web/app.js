@@ -130,13 +130,33 @@ function dirtyRoomIds() {
 const editFieldsBusy = () => dirtyRoomIds().length > 0
 
 // Единственное место, что написать на экране, пока пауза держит
-// drawRooms(): чистая функция от двух примитивов — ради того же самого
-// теста в Node, что и formTouched/fieldsDirty. Пусто — значит писать
-// нечего, и строка на экране обязана спрятаться сама.
-function pauseMessage(formBusy, dirtyCompany) {
-  if (formBusy) return 'Обновление на паузе: не закончена форма «Завести компанию».'
-  if (dirtyCompany) return `Обновление на паузе: не закончена правка «${dirtyCompany}».`
-  return ''
+// drawRooms(): чистая функция от примитивов — ради того же самого теста
+// в Node, что и formTouched/fieldsDirty. Пусто — значит писать нечего, и
+// строка на экране обязана спрятаться сама.
+//
+// Называются все незаконченные карточки сразу, а не первая из них: пауза
+// держится, пока не закончена хоть одна, и хозяин, дописавший названную,
+// упирался в ту же немую паузу — то есть в тот самый дефект, ради
+// лечения которого сообщение и появилось. Форма и правки перечисляются
+// вместе по той же причине.
+function pauseMessage(formBusy, dirtyCompanies) {
+  // Второй параметр — список имён; одно имя строкой тоже принимается:
+  // одна карточка в правке — самый частый случай, и оборачивать её в
+  // список ради этого незачем.
+  const names = [].concat(dirtyCompanies || [])
+  // «и» перед последним, а не голые запятые: три имени подряд через
+  // запятую читаются как одно длинное, а не как перечисление.
+  const listing = (items) =>
+    (items.length < 2 ? items[0] : `${items.slice(0, -1).join(', ')} и ${items[items.length - 1]}`)
+  const parts = []
+  if (formBusy) parts.push('форма «Завести компанию»')
+  if (names.length === 1) parts.push(`правка «${names[0]}»`)
+  else if (names.length > 1) parts.push(`правки ${listing(names.map((name) => `«${name}»`))}`)
+  if (!parts.length) return ''
+  // Сообщение читает человек, а не парсер: одно незаконченное место —
+  // «не закончена», несколько — «не закончены».
+  const verb = ((formBusy ? 1 : 0) + names.length) === 1 ? 'не закончена' : 'не закончены'
+  return `Обновление на паузе: ${verb} ${listing(parts)}.`
 }
 
 // -1 у Traccar значит «без предела» — то же самое, что уже прячет limit()
@@ -333,11 +353,16 @@ async function submitEdit(id) {
 // компанию в сообщении о паузе (см. pauseMessage), не источник истины.
 let roomNames = {}
 
+// Все карточки, что сейчас держат паузу, — именами, а не номерами:
+// roomNames заполняется только успешной отрисовкой, и до неё назвать
+// карточку нечем, кроме номера, но промолчать о ней нельзя — пауза
+// держится и из-за неё тоже.
+const dirtyRoomNames = () => dirtyRoomIds().map((id) => roomNames[id] || `#${id}`)
+
 async function drawRooms() {
   const box = document.getElementById('rooms')
   const note = document.getElementById('pause-note')
-  const dirtyId = dirtyRoomIds()[0]
-  const message = pauseMessage(roomFormBusy(), dirtyId ? (roomNames[dirtyId] || `#${dirtyId}`) : '')
+  const message = pauseMessage(roomFormBusy(), dirtyRoomNames())
   if (message) {
     // Пауза не трогает карточки вовсе — та самая защита от таймера, что и
     // раньше. Меняем только эту строку, и только на неё: перерисовать
