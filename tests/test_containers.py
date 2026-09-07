@@ -136,3 +136,63 @@ def test_контейнер_вне_compose_получает_честное_им�
 
     assert "" not in grouped
     assert [c.name for c in grouped[containers.OUTSIDE_COMPOSE]] == ["одинокий"]
+
+
+def test_код_выхода_виден_в_разборе():
+    """«Exited (0)» и «Exited (143)» отличаются одним числом в скобках, а
+    значат противоположное: первая отработала и вышла, вторая упала. Пока
+    код терялся при разборе, различить их было нечем — и обе считались
+    «не поднялась».
+    """
+    отработала, упала = containers.parse([
+        '{"Names":"lifeforge-db-init","State":"exited","Status":"Exited (0) 6 months ago",'
+        '"Ports":"","Labels":"com.docker.compose.project=lifeforge"}',
+        '{"Names":"finance-web-1","State":"exited","Status":"Exited (143) 4 weeks ago",'
+        '"Ports":"","Labels":"com.docker.compose.project=finance"}',
+    ])
+
+    assert отработала.exit_code == 0 and отработала.uptime == "6 months ago"
+    assert упала.exit_code == 143 and упала.uptime == "4 weeks ago"
+
+
+def test_вышедшая_с_нулём_считается_завершившейся():
+    """Разовая задача (миграция, наполнение базы) вышла с нулём — другого
+    состояния у неё и быть не может, это не «не поднялась».
+    """
+    parsed = containers.parse(['{"Names":"db-init","State":"exited","Status":"Exited (0) 6 months ago",'
+                               '"Ports":"","Labels":"com.docker.compose.project=x"}'])
+
+    assert parsed[0].finished is True
+
+
+def test_вышедшая_с_ненулевым_кодом_завершившейся_не_считается():
+    """Ненулевой код — настоящая беда, и прятать её вместе с успешными
+    нельзя: карточка обязана и дальше показывать, что контейнер не поднят.
+    """
+    parsed = containers.parse(['{"Names":"web","State":"exited","Status":"Exited (143) 4 weeks ago",'
+                               '"Ports":"","Labels":"com.docker.compose.project=x"}'])
+
+    assert parsed[0].finished is False
+
+
+def test_работающий_контейнер_завершившимся_не_считается():
+    """У работающего кода выхода нет вовсе — его нечего и сравнивать с нулём."""
+    parsed = containers.parse(SAMPLE)
+
+    assert [c.finished for c in parsed] == [False, False, False]
+
+
+def test_неожиданный_статус_не_роняет_разбор():
+    """Строку статуса пишет Docker, а не мы: формат менялся и ещё поменяется.
+    Непонятный текст — это «кода выхода не знаем», а не падение посреди
+    отрисовки экрана; неизвестный код завершившимся не считается — молчать
+    о контейнере можно только тогда, когда точно известно, что он в порядке.
+    """
+    parsed = containers.parse([
+        '{"Names":"a","State":"running","Status":"Up 2 weeks (healthy)","Ports":"","Labels":""}',
+        '{"Names":"b","State":"created","Status":"","Ports":"","Labels":""}',
+        '{"Names":"c","State":"restarting","Status":"Restarting (1) 5 seconds ago","Ports":"","Labels":""}',
+    ])
+
+    assert [c.exit_code for c in parsed] == [None, None, None]
+    assert [c.finished for c in parsed] == [False, False, False]

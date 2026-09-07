@@ -43,6 +43,9 @@ async function drawProjects() {
   const box = document.getElementById('projects')
   const data = await fetchJSON('/api/projects')
   if (!data) { box.innerHTML = `<p class="note">${FETCH_FAILED_NOTE}</p>`; return }
+  // «Завершились» — строка нарочно спокойная, без class="bad": это разовые
+  // задачи, отработавшие и вышедшие с нулём. Из «Поднято N из M» они уже
+  // вычтены сервером — страница получает готовые числа и ничего не считает.
   const cards = data.projects.map((p) => `
     <div class="card ${p.known ? '' : 'stranger'}">
       <h2>${dot(p.up > 0, p.sick.length > 0)}${esc(p.title)}</h2>
@@ -50,6 +53,7 @@ async function drawProjects() {
       ${p.uptime ? `<div class="row"><span>Работает</span><b>${esc(p.uptime)}</b></div>` : ''}
       ${p.ports.length ? `<div class="row"><span>Порты</span><b>${esc(p.ports.join(', '))}</b></div>` : ''}
       ${p.sick.length ? `<div class="row"><span class="bad">Болеет</span><b>${esc(p.sick.join(', '))}</b></div>` : ''}
+      ${p.done.length ? `<div class="row"><span>Завершились</span><b>${esc(p.done.join(', '))}</b></div>` : ''}
       ${p.known ? '' : `<div class="path">${esc(p.workdir)}</div>`}
     </div>`)
   const extras = [...data.services, ...data.sites].map((s) => `

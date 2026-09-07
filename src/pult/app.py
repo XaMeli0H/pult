@@ -64,6 +64,12 @@ def create_app(settings: Settings) -> FastAPI:
         found = []
         for name, items in sorted(grouped.items()):
             up = sum(1 for c in items if c.state == "running")
+            # Разовая задача, отработавшая и вышедшая с нулём, из знаменателя
+            # уходит: «Поднято 3 из 4» у здорового проекта приучает хозяина
+            # не верить этой строке — и он не заметит настоящее «3 из 4» у
+            # соседа. Считает их containers.finished, а не страница: сюда
+            # приходит готовое число (см. Container.finished).
+            done = [c.name for c in items if c.finished]
             found.append({
                 "id": name,
                 "title": settings.titles.get(name, name),
@@ -72,10 +78,11 @@ def create_app(settings: Settings) -> FastAPI:
                 "known": name in settings.titles,
                 "workdir": items[0].workdir,
                 "up": up,
-                "total": len(items),
+                "total": len(items) - len(done),
                 "uptime": next((c.uptime for c in items if c.state == "running"), ""),
                 "ports": containers.sort_ports(p for c in items for p in c.ports),
                 "sick": [c.name for c in items if c.health == "unhealthy"],
+                "done": done,
             })
 
         async with httpx.AsyncClient() as client:

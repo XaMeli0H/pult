@@ -18,7 +18,12 @@ from dataclasses import dataclass, field
 _STATUS_UP = re.compile(r"^Up\s+(.+?)(?:\s+\((.+?)\))?$")
 # «Exited (0) 3 days ago» — остановленные контейнеры. Показываем время отключения,
 # чтобы заметить забытые контейнеры. Они важны, даже если не работают.
-_STATUS_EXITED = re.compile(r"^Exited\s+\([^)]+\)\s+(.+)$")
+# Код в скобках забираем отдельной группой: только он и отличает разовую
+# задачу, честно отработавшую полгода назад, от упавшего контейнера.
+# В скобках ждём число, но забираем что угодно: строку пишет Docker, формат
+# её уже менялся. На незнакомом содержимом мы потеряем код выхода — но не
+# время остановки, которое стоит рядом и читается прекрасно.
+_STATUS_EXITED = re.compile(r"^Exited\s+\(([^)]*)\)\s+(.+)$")
 # «0.0.0.0:5433->5432/tcp» — опубликованный. «8090/tcp» — внутренний.
 _PUBLISHED = re.compile(r":(\d+)->")
 
@@ -47,6 +52,16 @@ def _port_key(port: str) -> tuple[int, int]:
     return (0, int(port)) if port.isdigit() else (1, 0)
 
 
+def _exit_code(raw: str) -> int | None:
+    """Код выхода из скобок статуса. Не число — значит None, «не знаем».
+
+    «Не знаем» намеренно не то же самое, что ноль: спрятать контейнер с
+    карточки можно, только когда точно известно, что он вышел успешно.
+    """
+    text = raw.strip()
+    return int(text) if text.isdigit() else None
+
+
 @dataclass
 class Container:
     name: str
@@ -56,6 +71,19 @@ class Container:
     health: str
     uptime: str
     ports: list[str] = field(default_factory=list)
+    # None — «кода выхода нет или он не прочитался»: контейнер работает,
+    # ещё ни разу не запускался или Docker написал статус незнакомо.
+    exit_code: int | None = None
+
+    @property
+    def finished(self) -> bool:
+        """Разовая задача отработала и вышла с нулём: миграция, наполнение
+        базы, сборка. Это не «не поднялась» — другого состояния у неё быть
+        не может, и, считая её упавшей, экран каждый день зовёт волноваться
+        там, где всё в порядке. Ненулевой код сюда не попадает: это
+        настоящая беда, и она обязана остаться видимой.
+        """
+        return self.state == "exited" and self.exit_code == 0
 
 
 def _labels(raw: str) -> dict[str, str]:
@@ -75,6 +103,7 @@ def parse(lines: list[str]) -> list[Container]:
         status = row.get("Status") or ""
         uptime = ""
         health = ""
+        exit_code = None
 
         # Пытаемся распознать "Up" формат (запущенный контейнер).
         match = _STATUS_UP.match(status)
@@ -88,7 +117,8 @@ def parse(lines: list[str]) -> list[Container]:
             # Пытаемся распознать "Exited" формат (остановленный контейнер).
             match = _STATUS_EXITED.match(status)
             if match:
-                uptime = match.group(1) or ""
+                exit_code = _exit_code(match.group(1))
+                uptime = match.group(2) or ""
                 # health остаётся пустым для остановленных контейнеров
 
         # Внутренние порты на экране ни о чём не говорят: по ним никуда не
@@ -103,6 +133,7 @@ def parse(lines: list[str]) -> list[Container]:
                 health=health,
                 uptime=uptime,
                 ports=ports,
+                exit_code=exit_code,
             )
         )
     return found

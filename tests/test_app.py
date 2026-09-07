@@ -76,6 +76,70 @@ def test_порты_проекта_сортируются_числами(monkeyp
     assert body["projects"][0]["ports"] == ["80", "9999", "10000"]
 
 
+def test_разовая_задача_не_уменьшает_поднято(monkeypatch):
+    """Карточка Lifeforge писала «Поднято 3 из 4», хотя четвёртый контейнер —
+    db-init: разовая задача, вышедшая с нулём полгода назад. Она не «не
+    поднялась», она закончила. Экран надзора обязан молчать, когда всё
+    хорошо: привыкнув не обращать внимания на «3 из 4» у Lifeforge, хозяин
+    не заметит настоящее «3 из 4» у соседнего проекта.
+    """
+    monkeypatch.setattr(
+        "pult.app.containers.read",
+        lambda: [
+            Container("lifeforge-server", "lifeforge", "/p/L", "running", "healthy", "2 weeks", []),
+            Container("lifeforge-db", "lifeforge", "/p/L", "running", "healthy", "2 weeks", []),
+            Container("lifeforge-client", "lifeforge", "/p/L", "running", "healthy", "2 weeks", []),
+            Container("lifeforge-db-init", "lifeforge", "/p/L", "exited", "", "6 months ago", [], exit_code=0),
+        ],
+    )
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    card = client.get("/api/projects").json()["projects"][0]
+
+    assert card["up"] == 3 and card["total"] == 3
+    assert card["done"] == ["lifeforge-db-init"]
+
+
+def test_упавшая_задача_остаётся_на_виду(monkeypatch):
+    """Главное различие всей задачи: ноль — это «отработала», любой другой
+    код — это «упала». Спрятать вторую вместе с первой значит потерять
+    единственное место, где о ней вообще сказано.
+    """
+    monkeypatch.setattr(
+        "pult.app.containers.read",
+        lambda: [
+            Container("finance-db-1", "finance", "/p/F", "exited", "", "3 weeks ago", [], exit_code=0),
+            Container("finance-web-1", "finance", "/p/F", "exited", "", "4 weeks ago", [], exit_code=143),
+        ],
+    )
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    card = client.get("/api/projects").json()["projects"][0]
+
+    assert card["up"] == 0 and card["total"] == 1
+    assert card["done"] == ["finance-db-1"]
+
+
+def test_здоровому_проекту_добавить_нечего(monkeypatch):
+    """Проект, где всё работает, ведёт себя ровно как раньше: списку
+    завершившихся неоткуда взяться, и на карточке не появится лишней
+    строки — иначе лечение шума само стало бы шумом.
+    """
+    monkeypatch.setattr(
+        "pult.app.containers.read",
+        lambda: [
+            Container("x-api-1", "x", "/p/x", "running", "healthy", "1 hour", []),
+            Container("x-db-1", "x", "/p/x", "running", "healthy", "1 hour", []),
+        ],
+    )
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    card = client.get("/api/projects").json()["projects"][0]
+
+    assert card["up"] == 2 and card["total"] == 2
+    assert card["done"] == []
+
+
 def test_докер_не_запущен_говорим_словами(monkeypatch):
     monkeypatch.setattr("pult.app.containers.read", lambda: [])
     client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")

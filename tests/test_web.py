@@ -105,7 +105,7 @@ def _run_draw_projects(project: dict) -> str:
 def _проект(**поля) -> dict:
     основа = {
         "id": "x", "title": "Икс", "known": True, "workdir": "/p/x",
-        "up": 2, "total": 3, "uptime": "1 hour", "ports": [], "sick": [],
+        "up": 2, "total": 3, "uptime": "1 hour", "ports": [], "sick": [], "done": [],
     }
     return {**основа, **поля}
 
@@ -132,6 +132,34 @@ def test_имя_больного_контейнера_экранируется()
     """Имя контейнера приходит из Docker, а не от нас: это ровно та же
     чужая строка, что и метка working_dir, и попадает она в innerHTML."""
     markup = _run_draw_projects(_проект(sick=["<script>alert(1)</script>"]))
+
+    assert "<script>" not in markup
+    assert "&lt;script&gt;" in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_завершившиеся_контейнеры_названы_на_карточке():
+    """«Поднято 3 из 3» само по себе оставляет вопрос «а где четвёртый,
+    который я помню?». Имя разовой задачи отвечает на него прямо на
+    карточке — тем же способом, что уже выбран для больных."""
+    markup = _run_draw_projects(_проект(done=["x-init-1"]))
+
+    assert "Завершились" in markup
+    assert "x-init-1" in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_проект_без_завершившихся_о_них_молчит():
+    """Строка «Завершились» без единого имени была бы ровно тем шумом на
+    здоровой карточке, ради избавления от которого всё и затевалось."""
+    assert "Завершились" not in _run_draw_projects(_проект(done=[]))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_имя_завершившегося_контейнера_экранируется():
+    """Имя приходит от Docker — чужая строка, как и метка working_dir, и
+    попадает она в innerHTML."""
+    markup = _run_draw_projects(_проект(done=["<script>alert(1)</script>"]))
 
     assert "<script>" not in markup
     assert "&lt;script&gt;" in markup
