@@ -115,7 +115,7 @@ const roomFormBusy = () =>
 // существующей комнаты: там поля не пустые по умолчанию (в них всегда
 // стоят текущие лимиты и дата), поэтому «пусто ли» ничего не говорит о
 // том, тронул ли их хозяин. Признак — расхождение с тем значением,
-// с которым поле отрисовали (data-baseline, см. editFieldsBusy).
+// с которым поле отрисовали (data-baseline, см. dirtyRoomIds).
 const fieldsDirty = (pairs) => pairs.some(([current, baseline]) => current !== baseline)
 
 // Каждое поле правки несёт свой исходный слепок в data-baseline —
@@ -131,8 +131,6 @@ function dirtyRoomIds() {
   })
   return Object.keys(byRoom).filter((id) => fieldsDirty(byRoom[id]))
 }
-
-const editFieldsBusy = () => dirtyRoomIds().length > 0
 
 // Единственное место, что написать на экране, пока пауза держит
 // drawRooms(): чистая функция от примитивов — ради того же самого теста
@@ -357,7 +355,7 @@ async function submitEdit(id) {
     // будто это они только что провалились.
     switchFailed.delete(String(id))
     // "Отпускаем" baseline на только что сохранённые значения — иначе
-    // editFieldsBusy() увидел бы карточку по-прежнему «в правке» и
+    // dirtyRoomIds() увидел бы карточку по-прежнему «в правке» и
     // следующий refresh() не подтянул бы свежие данные с сервера.
     document.querySelectorAll(`[data-room="${id}"]`).forEach((el) => {
       el.dataset.baseline = el.type === 'checkbox' ? String(el.checked) : el.value
