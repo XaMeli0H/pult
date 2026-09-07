@@ -65,6 +65,78 @@ def test_esc_не_трогает_обычный_текст():
     assert _run_esc("/Users/ruslan/lifeforge") == "/Users/ruslan/lifeforge"
 
 
+def _dot_source() -> str:
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"const dot = .*", text)
+    assert match, "dot() не найдена в app.js"
+    return match.group(0)
+
+
+def _draw_projects_source() -> str:
+    """drawProjects() целиком — карточку проекта она строит внутри себя, и
+    отдельно от неё разметку не достать. Из document ей нужен ровно один
+    метод (getElementById для секции), из сети — fetchJSON, который здесь
+    же и подменяется через global.fetch: тот же приём, что у switchRoom().
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+    match = re.search(r"async function drawProjects\(.*?\n\}", text, re.DOTALL)
+    assert match, "drawProjects() не найдена в app.js"
+    return match.group(0)
+
+
+def _run_draw_projects(project: dict) -> str:
+    data = {"projects": [project], "services": [], "sites": [], "note": ""}
+    script = (
+        f"global.fetch = () => Promise.resolve({{ json: () => Promise.resolve({json.dumps(data)}) }})\n"
+        "const box = { innerHTML: '' }\n"
+        "global.document = { getElementById: () => box }\n"
+        f"{_esc_source()}\n"
+        f"{_dot_source()}\n"
+        f"{_fetchjson_source()}\n"
+        f"{_draw_projects_source()}\n"
+        "drawProjects().then(() => process.stdout.write(box.innerHTML))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=5,
+    )
+    return result.stdout
+
+
+def _проект(**поля) -> dict:
+    основа = {
+        "id": "x", "title": "Икс", "known": True, "workdir": "/p/x",
+        "up": 2, "total": 3, "uptime": "1 hour", "ports": [], "sick": [],
+    }
+    return {**основа, **поля}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_имена_больных_контейнеров_видны_на_карточке():
+    """Сервер присылает имена, а страница пользовалась только их числом:
+    «болеет 2» заставляет лезть в терминал за `docker ps`, а имена сразу
+    говорят, куда смотреть."""
+    markup = _run_draw_projects(_проект(sick=["x-api-1", "x-db-1"]))
+
+    assert "x-api-1" in markup
+    assert "x-db-1" in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_здоровый_проект_не_показывает_пустую_строку_о_болезни():
+    """Строка «Болеет» без единого имени — шум на каждой здоровой карточке."""
+    assert "Болеет" not in _run_draw_projects(_проект(sick=[]))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_имя_больного_контейнера_экранируется():
+    """Имя контейнера приходит из Docker, а не от нас: это ровно та же
+    чужая строка, что и метка working_dir, и попадает она в innerHTML."""
+    markup = _run_draw_projects(_проект(sick=["<script>alert(1)</script>"]))
+
+    assert "<script>" not in markup
+    assert "&lt;script&gt;" in markup
+
+
 def _form_touched_source() -> str:
     """Достаёт определение formTouched() — той же чистой логики (без
     document), которую drawRooms() дёргает через roomFormBusy() перед тем,

@@ -49,6 +49,7 @@ async function drawProjects() {
       <div class="row"><span>Поднято</span><b>${Number(p.up)} из ${Number(p.total)}</b></div>
       ${p.uptime ? `<div class="row"><span>Работает</span><b>${esc(p.uptime)}</b></div>` : ''}
       ${p.ports.length ? `<div class="row"><span>Порты</span><b>${esc(p.ports.join(', '))}</b></div>` : ''}
+      ${p.sick.length ? `<div class="row"><span class="bad">Болеет</span><b>${esc(p.sick.join(', '))}</b></div>` : ''}
       ${p.known ? '' : `<div class="path">${esc(p.workdir)}</div>`}
     </div>`)
   const extras = [...data.services, ...data.sites].map((s) => `
