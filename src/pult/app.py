@@ -109,8 +109,13 @@ def create_app(settings: Settings) -> FastAPI:
             note = settings.problem or "Telematic не настроен в pult.toml."
             return {"rooms": None, "note": note}
         async with Client(settings.telematic) as client:
-            found = await client.rooms()
-            passport = await client.passport()
+            # Комнаты и паспорт друг от друга не зависят: по очереди это
+            # две задержки сети подряд там, где хватает одной. gather не
+            # меняет частичный отказ — обе половины гасят свои ошибки
+            # внутри себя (см. telematic._get) и возвращают None, а не
+            # бросают, поэтому упавший паспорт по-прежнему не уносит с
+            # собой комнаты.
+            found, passport = await asyncio.gather(client.rooms(), client.passport())
         if found is None:
             return {"rooms": None, "note": "Telematic не отвечает — он погашен или не настроен токен."}
         return {"rooms": found, "passport": passport, "note": ""}

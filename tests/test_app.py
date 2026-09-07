@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -184,6 +185,47 @@ def test_компании_читаются_с_паспортом(monkeypatch):
     assert body["rooms"][0]["company"] == "Ромашка"
     assert body["passport"]["online"] == 3
     assert body["note"] == ""
+
+
+def test_комнаты_и_паспорт_запрашиваются_разом(monkeypatch):
+    """Комнаты и паспорт друг от друга не зависят, а шли по очереди — две
+    задержки сети подряд там, где хватает одной. Проверяем не время (оно
+    на мок-клиенте ничего не значит), а порядок: при последовательном
+    ожидании паспорт не начался бы, пока не кончились комнаты.
+    """
+    порядок = []
+
+    class Медленный:
+        def __init__(self, link):
+            self.link = link
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def rooms(self):
+            порядок.append("комнаты: начало")
+            await asyncio.sleep(0)  # уступаем цикл — как настоящий запрос
+            порядок.append("комнаты: конец")
+            return [{"id": 2, "company": "Ромашка"}]
+
+        async def passport(self):
+            порядок.append("паспорт: начало")
+            await asyncio.sleep(0)
+            порядок.append("паспорт: конец")
+            return {"version": "5.1", "devices": 4, "online": 3}
+
+    monkeypatch.setattr("pult.app.Client", Медленный)
+    settings = Settings(telematic=TelematicLink(url="http://127.0.0.1:8090", token="секрет"))
+    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
+
+    body = client.get("/api/rooms").json()
+
+    assert порядок == ["комнаты: начало", "паспорт: начало", "комнаты: конец", "паспорт: конец"]
+    assert body["rooms"][0]["company"] == "Ромашка"
+    assert body["passport"]["online"] == 3
 
 
 def test_ноль_компаний_не_ошибка(monkeypatch):
