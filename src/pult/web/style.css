@@ -23,6 +23,7 @@ main { padding: 24px 28px; }
 .note { color: var(--warn); }
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
+.done { color: var(--tint); } .done:empty { display: none; }
 .path { color: var(--dim); font-size: 12px; margin-top: 8px; word-break: break-all; }
 .card input { width: 100%; margin: 5px 0; padding: 8px 10px; border-radius: 7px;
   border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }

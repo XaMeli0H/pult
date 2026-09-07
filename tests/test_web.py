@@ -674,6 +674,83 @@ def test_switchRoom_без_элемента_на_странице_не_брос�
     assert result["failedHas"] is True
 
 
+def _run_switchroom_confirmation(fetch_impl_js: str, on: bool, prefill_done: str = "") -> dict:
+    """Тот же минимальный document, что и у _run_switchroom(), но с обоими
+    узлами карточки: #e-say-N (отказ) и #e-done-N (подтверждение успеха).
+    refresh() снова no-op: всё, что окажется в узлах, написано самой
+    switchRoom(), а не перерисовкой, — именно это и проверяется, потому
+    что перерисовка может не случиться минутами (пауза правки).
+    """
+    script = f"""
+    global.fetch = {fetch_impl_js}
+    const say = {{ className: '', textContent: '' }}
+    const done = {{ textContent: {json.dumps(prefill_done)} }}
+    global.document = {{ getElementById: (id) => (id === 'e-say-1' ? say : (id === 'e-done-1' ? done : null)) }}
+    const switchFailed = new Map()
+    function refresh() {{}}
+    {_send_source()}
+    {_switchroom_source()}
+    switchRoom(1, {json.dumps(on)}).then(() => process.stdout.write(JSON.stringify({{ say, done }})))
+    """
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=5)
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_успех_подтверждается_сразу_а_не_после_паузы():
+    """Отказ переключения виден сразу (прямая запись в #e-say-N), а успех
+    был виден только перерисовкой — а она не случается, пока где-то на
+    экране идёт правка. «Выключить» отвечало тишиной на самом
+    ответственном действии, и хозяин не знал, сработало ли: карточка
+    продолжала показывать прежнее состояние минутами. refresh() здесь
+    no-op — текст в узле может быть только от самой switchRoom().
+    """
+    result = _run_switchroom_confirmation(
+        "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })", on=False,
+    )
+
+    assert result["done"]["textContent"] == "Выключена."
+    assert result["say"] == {"className": "", "textContent": ""}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_включение_подтверждается_своими_словами():
+    """Подтверждение обязано говорить, что именно случилось: «Включена.»
+    рядом с кнопкой «Выключить» — единственный способ отличить сработавшее
+    включение от несработавшего, пока карточка не перерисована."""
+    result = _run_switchroom_confirmation(
+        "() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })", on=True,
+    )
+
+    assert result["done"]["textContent"] == "Включена."
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_switchRoom_отказ_стирает_прежнее_подтверждение():
+    """Иначе «Включена.» от прошлой удачной попытки висело бы рядом с
+    красным «Не получилось.» новой — та же болезнь наоборот, что чинил
+    5e2031c для #e-say-N."""
+    result = _run_switchroom_confirmation(
+        "() => Promise.resolve({ ok: false, json: () => Promise.resolve({ detail: 'Занято.' }) })",
+        on=True, prefill_done="Включена.",
+    )
+
+    assert result["done"]["textContent"] == ""
+    assert result["say"] == {"className": "bad", "textContent": "Занято."}
+
+
+def test_карточка_несёт_узел_для_подтверждения():
+    """switchRoom() пишет подтверждение через guard `if (done)` — без узла
+    в разметке она промахнётся молча, ровно там, где молчание и лечим.
+    Разметку карточки в Node не прогнать (весь drawRooms тянет за собой
+    fetch и десяток помощников), поэтому проверяем то единственное, что
+    связывает две половины: id узла.
+    """
+    text = APP_JS.read_text(encoding="utf-8")
+
+    assert 'id="e-done-${Number(r.id)}"' in text
+
+
 def _submitedit_source() -> str:
     text = APP_JS.read_text(encoding="utf-8")
     match = re.search(r"async function submitEdit\(.*?\n\}", text, re.DOTALL)
