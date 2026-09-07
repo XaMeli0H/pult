@@ -46,9 +46,17 @@ async function drawProjects() {
   // «Завершились» — строка нарочно спокойная, без class="bad": это разовые
   // задачи, отработавшие и вышедшие с нулём. Из «Поднято N из M» они уже
   // вычтены сервером — страница получает готовые числа и ничего не считает.
+  //
+  // Точка красит по тому же принципу: «ноль поднятых» само по себе ещё не
+  // авария. Если поднимать было нечего (total === 0) — будь то проект из
+  // одних отработавших с нулём задач или вовсе без единого контейнера —
+  // сказать про него плохого нечего, тревожного цвета быть не должно.
+  // Тревога — это total > 0 и up === 0: было что поднимать, но не
+  // поднялось ничего.
+  const projectUp = (p) => p.total === 0 || p.up > 0
   const cards = data.projects.map((p) => `
     <div class="card ${p.known ? '' : 'stranger'}">
-      <h2>${dot(p.up > 0, p.sick.length > 0)}${esc(p.title)}</h2>
+      <h2>${dot(projectUp(p), p.sick.length > 0)}${esc(p.title)}</h2>
       <div class="row"><span>Поднято</span><b>${Number(p.up)} из ${Number(p.total)}</b></div>
       ${p.uptime ? `<div class="row"><span>Работает</span><b>${esc(p.uptime)}</b></div>` : ''}
       ${p.ports.length ? `<div class="row"><span>Порты</span><b>${esc(p.ports.join(', '))}</b></div>` : ''}

@@ -165,6 +165,46 @@ def test_имя_завершившегося_контейнера_экранир
     assert "&lt;script&gt;" in markup
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_проект_из_одних_завершившихся_точка_не_тревожная():
+    """total == 0 (поднимать нечего), но список из одних отработавших с
+    нулём задач не пуст — это не авария, а «всё отработало как задумано»:
+    точка обязана остаться зелёной, а не выглядеть как «всё упало»."""
+    markup = _run_draw_projects(_проект(up=0, total=0, done=["x-init-1"]))
+
+    assert 'class="dot up"' in markup
+    assert 'class="dot down"' not in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_проект_с_поднятыми_точка_как_раньше():
+    """Регрессия: обычный случай (up > 0) не должен был пострадать от
+    правки, различающей total == 0 и total > 0."""
+    markup = _run_draw_projects(_проект(up=2, total=3, done=[]))
+
+    assert 'class="dot up"' in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_всё_упало_точка_остаётся_тревожной():
+    """total > 0, а up == 0 — было что поднимать, но не поднялось ничего:
+    ровно тот случай, где тревога оправдана и должна остаться."""
+    markup = _run_draw_projects(_проект(up=0, total=1, done=[]))
+
+    assert 'class="dot down"' in markup
+    assert 'class="dot up"' not in markup
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node недоступен на этой машине")
+def test_проект_без_контейнеров_точка_не_тревожная():
+    """Ни поднятых, ни завершившихся — сказать про проект нечего, и точка
+    не должна выглядеть как авария."""
+    markup = _run_draw_projects(_проект(up=0, total=0, done=[]))
+
+    assert 'class="dot up"' in markup
+    assert 'class="dot down"' not in markup
+
+
 def _form_touched_source() -> str:
     """Достаёт определение formTouched() — той же чистой логики (без
     document), которую drawRooms() дёргает через roomFormBusy() перед тем,
