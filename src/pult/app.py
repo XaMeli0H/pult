@@ -74,7 +74,7 @@ def create_app(settings: Settings) -> FastAPI:
                 "up": up,
                 "total": len(items),
                 "uptime": next((c.uptime for c in items if c.state == "running"), ""),
-                "ports": sorted({p for c in items for p in c.ports}),
+                "ports": containers.sort_ports(p for c in items for p in c.ports),
                 "sick": [c.name for c in items if c.health == "unhealthy"],
             })
 

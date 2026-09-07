@@ -55,6 +55,26 @@ def test_проекты_собираются_в_группы(monkeypatch):
     assert known["santo-domingo"]["workdir"] == "/c/f/sd"
 
 
+def test_порты_проекта_сортируются_числами(monkeypatch):
+    """Порты проекта складываются из нескольких контейнеров и сортируются
+    ещё раз уже здесь — своим вызовом, отдельным от containers.parse().
+    Текстовая сортировка ставила 10000 перед 9999 ровно на том экране,
+    ради которого порты и показываются.
+    """
+    monkeypatch.setattr(
+        "pult.app.containers.read",
+        lambda: [
+            Container("x-1", "x", "/p/x", "running", "", "1m", ["10000"]),
+            Container("x-2", "x", "/p/x", "running", "", "1m", ["9999", "80"]),
+        ],
+    )
+    client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")
+
+    body = client.get("/api/projects").json()
+
+    assert body["projects"][0]["ports"] == ["80", "9999", "10000"]
+
+
 def test_докер_не_запущен_говорим_словами(monkeypatch):
     monkeypatch.setattr("pult.app.containers.read", lambda: [])
     client = TestClient(create_app(Settings()), base_url="http://127.0.0.1")

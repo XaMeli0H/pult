@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 # «Up 34 minutes» или «Up 2 days (healthy)» или «Up 5 seconds (health: starting)»
@@ -20,6 +21,30 @@ _STATUS_UP = re.compile(r"^Up\s+(.+?)(?:\s+\((.+?)\))?$")
 _STATUS_EXITED = re.compile(r"^Exited\s+\([^)]+\)\s+(.+)$")
 # «0.0.0.0:5433->5432/tcp» — опубликованный. «8090/tcp» — внутренний.
 _PUBLISHED = re.compile(r":(\d+)->")
+
+# Контейнер, поднятый не через compose (docker run, чужой инструмент,
+# забытый вручную), метки проекта не несёт — и попадал в группу с пустым
+# именем: на экране безымянная карточка, которую не назвать и не найти.
+# Прятать такие нельзя: весь смысл экрана — заметить чужое, а не спрятать.
+# Именно такой контейнер и висел здесь две недели незамеченным.
+OUTSIDE_COMPOSE = "вне compose"
+
+
+def sort_ports(ports: Iterable[str]) -> list[str]:
+    """Порты по возрастанию числа, а не по буквам: '10000' < '9999' как
+    текст, и на экране порядок читался случайным. Повторы (одна публикация
+    на IPv4 и на IPv6) схлопываются — это один и тот же адрес.
+    """
+    return sorted(dict.fromkeys(ports), key=_port_key)
+
+
+def _port_key(port: str) -> tuple[int, int]:
+    # Порт бывает и не числом: '8080/tcp' от версий Docker, которые не
+    # разбирают строку, или диапазон '5000-5010'. int() на таком бросил бы
+    # ValueError посреди отрисовки экрана, поэтому нечисловые уезжают в
+    # конец с одинаковым ключом — sorted устойчива, значит между собой они
+    # сохранят порядок, в котором пришли, а не перемешаются.
+    return (0, int(port)) if port.isdigit() else (1, 0)
 
 
 @dataclass
@@ -68,7 +93,7 @@ def parse(lines: list[str]) -> list[Container]:
 
         # Внутренние порты на экране ни о чём не говорят: по ним никуда не
         # зайти. Оставляем только те, что опубликованы наружу.
-        ports = sorted(set(_PUBLISHED.findall(row.get("Ports") or "")))
+        ports = sort_ports(_PUBLISHED.findall(row.get("Ports") or ""))
         found.append(
             Container(
                 name=row.get("Names") or "",
@@ -84,9 +109,12 @@ def parse(lines: list[str]) -> list[Container]:
 
 
 def group(items: list[Container]) -> dict[str, list[Container]]:
+    """Собирает контейнеры по проектам. Безымянных групп не бывает: то,
+    что поднято не через compose, идёт под OUTSIDE_COMPOSE.
+    """
     grouped: dict[str, list[Container]] = {}
     for item in items:
-        grouped.setdefault(item.project, []).append(item)
+        grouped.setdefault(item.project or OUTSIDE_COMPOSE, []).append(item)
     return grouped
 
 
